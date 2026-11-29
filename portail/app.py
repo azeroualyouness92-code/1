@@ -1,440 +1,101 @@
-import hashlib
-import html
+import calendar as cal
+import json
 import os
+import re
 import secrets
-import sqlite3
 import time
-from datetime import datetime, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "portail.db")
+import chatbot
+import charts
+import ocr
+import views
+from db import (
+    DB_PATH,
+    STATUTS_FACTURES,
+    UPLOAD_DIR,
+    day_offset,
+    get_db,
+    hash_password,
+    init_db,
+    month_label,
+    month_str,
+    verify_password,
+)
+
 HOST = "127.0.0.1"
 PORT = 8000
 SESSION_DURATION = 8 * 3600
-STATUTS = ["À faire", "En cours", "Terminé"]
-
-CSS = """
-:root {
-  --bg: #f6f4ef;
-  --surface: #ffffff;
-  --ink: #14171c;
-  --muted: #6f6a5e;
-  --border: #e8e4d9;
-  --accent: #c9f24b;
-  --green: #177a4c;
-  --blue: #1d4ed8;
-  --amber: #92600a;
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+STATIC_FILES = {"pico.min.css": "text/css; charset=utf-8"}
+ALLOWED_UPLOADS = {".pdf", ".png", ".jpg", ".jpeg", ".txt", ".md", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".zip"}
+MAX_UPLOAD = 10 * 1024 * 1024
+MIME_BY_EXT = {
+    ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".csv": "text/csv; charset=utf-8",
+    ".doc": "application/msword", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".zip": "application/zip",
 }
-* { box-sizing: border-box; }
-body { margin: 0; font-family: Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
-.wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
-h1 { font-size: 44px; line-height: 1.05; letter-spacing: -0.03em; margin: 16px 0 14px; font-weight: 700; }
-h2 { font-size: 20px; letter-spacing: -0.01em; margin: 0; font-weight: 650; }
-a { color: inherit; }
-.nav { position: sticky; top: 0; z-index: 10; background: rgba(246,244,239,.85); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
-.nav-in { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
-.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; font-size: 16px; letter-spacing: -0.01em; }
-.logo-mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: var(--ink); color: var(--accent); font-size: 12px; font-weight: 800; }
-.nav-links { display: flex; gap: 22px; }
-.nav-links a { text-decoration: none; color: var(--muted); font-size: 14px; font-weight: 500; }
-.nav-links a:hover { color: var(--ink); }
-.nav-right { display: flex; align-items: center; gap: 10px; }
-.user { font-size: 13px; color: var(--muted); margin-right: 4px; }
-.btn { display: inline-block; padding: 10px 18px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid transparent; font-family: inherit; }
-.btn-primary { background: var(--ink); color: #fff; }
-.btn-primary:hover { background: #000; }
-.btn-ghost { background: transparent; border-color: var(--border); color: var(--ink); }
-.btn-ghost:hover { border-color: var(--ink); }
-.btn-block { width: 100%; }
-.hero { padding: 72px 0 40px; }
-.eyebrow { display: inline-block; background: var(--accent); color: var(--ink); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; padding: 6px 14px; border-radius: 999px; }
-.sub { font-size: 17px; color: var(--muted); max-width: 580px; line-height: 1.6; margin: 0; }
-.hero-actions { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 8px 0 28px; }
-.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
-.stat .num { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
-.stat .lbl { color: var(--muted); font-size: 13px; margin-top: 4px; font-weight: 500; }
-.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 24px; margin-bottom: 28px; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-section#societes { margin-bottom: 40px; }
-.filters { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
-select, input { padding: 10px 14px; border: 1px solid var(--border); border-radius: 999px; font-size: 14px; background: var(--surface); font-family: inherit; color: var(--ink); }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 700; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-td { padding: 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-tbody tr:hover { background: #faf9f4; }
-tbody tr:last-child td { border-bottom: none; }
-.badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.todo { background: #f7ecd2; color: var(--amber); }
-.doing { background: #e2e9fd; color: var(--blue); }
-.done { background: #dcf2e3; color: var(--green); }
-.muted { color: var(--muted); font-size: 13px; }
-.error { color: #b42318; background: #fdecea; border: 1px solid #f5c6c0; padding: 10px 14px; border-radius: 12px; font-size: 14px; }
-.companies { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.company { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; text-decoration: none; transition: transform .12s ease, border-color .12s ease; }
-.company:hover { border-color: var(--ink); transform: translateY(-2px); }
-.company .cname { font-weight: 650; font-size: 16px; margin-bottom: 4px; letter-spacing: -0.01em; }
-.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.chip { background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.footer { border-top: 1px solid var(--border); margin-top: 48px; padding: 24px 0 40px; color: var(--muted); font-size: 13px; }
-.login-wrap { min-height: calc(100vh - 140px); display: flex; align-items: center; }
-.login-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; width: 100%; padding: 48px 0; }
-.login-hero h1 { font-size: 40px; }
-.ticks { list-style: none; padding: 0; margin: 22px 0 0; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: 15px; }
-.ticks li::before { content: "✓"; color: var(--green); font-weight: 800; margin-right: 10px; }
-.login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 32px; box-shadow: 0 20px 50px rgba(20,23,28,.06); }
-.login-card form { display: flex; flex-direction: column; gap: 14px; }
-.login-card label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.login-card input { border-radius: 12px; }
-.emp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 28px; }
-.emp { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
-.emp .ename { font-weight: 650; font-size: 15px; }
-.emp .erole { color: var(--muted); font-size: 13px; margin-top: 2px; }
-.emp .email { color: var(--muted); font-size: 13px; margin-top: 8px; word-break: break-all; }
-.form-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 28px; max-width: 560px; }
-.form-card form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
-.form-card label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.form-card input, .form-card select { border-radius: 12px; }
-@media (max-width: 900px) {
-  .stats, .companies, .emp-grid { grid-template-columns: repeat(2, 1fr); }
-  .login-grid { grid-template-columns: 1fr; gap: 24px; }
-  h1 { font-size: 32px; }
-  .nav-links { display: none; }
-}
-"""
 
 
-def esc(value):
-    return html.escape("" if value is None else str(value))
+def parse_multipart(body, content_type):
+    m = re.search(r"boundary=([^;]+)", content_type or "")
+    if not m:
+        return {}, {}
+    boundary = m.group(1).strip().strip('"').encode("utf-8")
+    fields, files = {}, {}
+    for part in body.split(b"--" + boundary):
+        part = part.strip(b"\r\n")
+        if not part or part == b"--":
+            continue
+        if part.endswith(b"--"):
+            part = part[:-2]
+        head, sep, data = part.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        headers = head.decode("utf-8", "replace")
+        name = re.search(r'name="([^"]*)"', headers)
+        fname = re.search(r'filename="([^"]*)"', headers)
+        ctype = re.search(r"Content-Type:\s*([^\r\n]+)", headers, re.I)
+        if not name:
+            continue
+        if data.endswith(b"\r\n"):
+            data = data[:-2]
+        if fname and fname.group(1):
+            files[name.group(1)] = {
+                "filename": fname.group(1),
+                "content_type": ctype.group(1).strip() if ctype else "application/octet-stream",
+                "data": data,
+            }
+        else:
+            fields[name.group(1)] = data.decode("utf-8", "replace")
+    return fields, files
 
 
-def get_db():
-    db = sqlite3.connect(DB_PATH)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    return db
+def save_upload(fileinfo):
+    original = os.path.basename(fileinfo["filename"]) or "fichier"
+    ext = os.path.splitext(original)[1].lower()
+    if ext not in ALLOWED_UPLOADS:
+        return None, None, "Type de fichier non autorisé (%s). Autorisés : PDF, images, txt, csv, Word, Excel, zip." % (ext or "sans extension")
+    if not fileinfo["data"]:
+        return None, None, "Fichier vide."
+    if len(fileinfo["data"]) > MAX_UPLOAD:
+        return None, None, "Fichier trop volumineux (max 10 Mo)."
+    stored = secrets.token_hex(16) + ext
+    with open(os.path.join(UPLOAD_DIR, stored), "wb") as fh:
+        fh.write(fileinfo["data"])
+    mime = MIME_BY_EXT.get(ext, "application/octet-stream")
+    return stored, mime, None
 
 
-def hash_password(password, salt=None):
-    if salt is None:
-        salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 100_000)
-    return salt, digest.hex()
-
-
-def verify_password(password, salt, expected):
-    _, digest = hash_password(password, salt)
-    return secrets.compare_digest(digest, expected)
-
-
-def day_offset(days):
-    return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
-
-
-def init_db():
-    db = get_db()
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            salt TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'admin'
-        );
-        CREATE TABLE IF NOT EXISTS companies (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS employees (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            company_id INTEGER NOT NULL REFERENCES companies(id),
-            name TEXT NOT NULL,
-            role TEXT NOT NULL,
-            email TEXT NOT NULL,
-            user_id INTEGER REFERENCES users(id)
-        );
-        CREATE TABLE IF NOT EXISTS tasks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            company_id INTEGER NOT NULL REFERENCES companies(id),
-            employee_id INTEGER NOT NULL REFERENCES employees(id),
-            title TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'À faire',
-            due_date TEXT,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS sessions (
-            token TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES users(id),
-            created_at INTEGER NOT NULL
-        );
-    """)
-    columns = [row[1] for row in db.execute("PRAGMA table_info(employees)").fetchall()]
-    if "user_id" not in columns:
-        db.execute("ALTER TABLE employees ADD COLUMN user_id INTEGER")
-    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
-        salt, digest = hash_password("admin123")
-        db.execute(
-            "INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'admin')",
-            ("admin", salt, digest),
-        )
-    if db.execute("SELECT COUNT(*) FROM companies").fetchone()[0] == 0:
-        for name in ("Alpha Construction", "Beta Logistique", "Gamma Digital"):
-            db.execute("INSERT INTO companies (name) VALUES (?)", (name,))
-        db.executemany(
-            "INSERT INTO employees (company_id, name, role, email) VALUES (?, ?, ?, ?)",
-            [
-                (1, "Nadia Benali", "Chef de projet", "nadia.benali@alpha.fr"),
-                (1, "Karim Haddad", "Développeur", "karim.haddad@alpha.fr"),
-                (2, "Sophie Martin", "Comptable", "sophie.martin@beta.fr"),
-                (2, "Lucas Petit", "Commercial", "lucas.petit@beta.fr"),
-                (3, "Inès Dubois", "Designer", "ines.dubois@gamma.fr"),
-                (3, "Yanis Kaci", "Technicien", "yanis.kaci@gamma.fr"),
-            ],
-        )
-        db.executemany(
-            "INSERT INTO tasks (company_id, employee_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [
-                (1, 1, "Préparer le rapport mensuel", "Rapport d'avancement pour le client Durand", "Terminé", day_offset(-2), day_offset(-1)),
-                (1, 1, "Commander du matériel", "Ciment et acier pour le chantier Nord", "En cours", day_offset(3), day_offset(0)),
-                (1, 2, "Mettre à jour le site vitrine", "Ajouter la nouvelle section projets", "À faire", day_offset(7), day_offset(-4)),
-                (1, 2, "Audit du code existant", "Rapport de qualité du projet legacy", "À faire", day_offset(12), day_offset(-1)),
-                (2, 3, "Clôturer la comptabilité de juin", "", "Terminé", day_offset(-3), day_offset(-2)),
-                (2, 3, "Relancer les clients en retard", "Factures impayées depuis plus de 30 jours", "En cours", day_offset(2), day_offset(0)),
-                (2, 4, "Prospection nouveaux clients", "Cibler les PME de la région lyonnaise", "À faire", day_offset(10), day_offset(-1)),
-                (2, 4, "Préparer la réunion commerciale", "Présentation du tarif 2025", "En cours", day_offset(1), day_offset(0)),
-                (3, 5, "Maquette de la nouvelle appli mobile", "Version 2 de l'application client", "En cours", day_offset(5), day_offset(0)),
-                (3, 5, "Refonte de la page d'accueil", "", "Terminé", day_offset(-1), day_offset(-2)),
-                (3, 6, "Intervention réseau client Orly", "Panne internet sur le site du client", "Terminé", day_offset(-1), day_offset(0)),
-                (3, 6, "Installer 12 postes de travail", "Nouveau open-space Gamma", "À faire", day_offset(6), day_offset(-2)),
-            ],
-        )
-    db.commit()
-    db.close()
-
-
-def page(title, body, user=None):
-    nav = ""
-    if user is not None:
-        add = ""
-        if user["role"] == "admin":
-            add = '<a class="btn btn-primary" href="/compte/nouveau">+ Ajouter un employé</a>'
-        nav = (
-            '<nav class="nav"><div class="wrap nav-in">'
-            '<a class="logo" href="/"><span class="logo-mark">PG</span>Portail Groupe</a>'
-            '<div class="nav-links"><a href="/">Tableau de bord</a><a href="/#societes">Sociétés</a></div>'
-            '<div class="nav-right"><span class="user">' + esc(user["username"]) + "</span>" + add
-            + '<a class="btn btn-ghost" href="/logout">Se déconnecter</a></div>'
-            "</div></nav>"
-        )
-    footer = '<footer class="footer"><div class="wrap">Portail Groupe — suivi interne des sociétés et des employés · prototype</div></footer>'
-    return (
-        "<!DOCTYPE html>\n"
-        '<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        "<title>" + esc(title) + " - Portail Groupe</title>\n"
-        "<style>" + CSS + "</style>\n</head>\n<body>\n" + nav + "\n" + body + "\n" + footer + "\n</body>\n</html>"
-    )
-
-
-def login_html(error=""):
-    err = '<p class="error">' + esc(error) + "</p>" if error else ""
-    body = (
-        '<main class="wrap login-wrap"><div class="login-grid">'
-        '<div class="login-hero">'
-        '<span class="eyebrow">Portail Groupe</span>'
-        "<h1>Connectez-vous pour piloter toutes vos sociétés.</h1>"
-        '<p class="sub">Un seul tableau de bord pour voir le travail de chaque société et de chaque employé : tâches, statuts, échéances.</p>'
-        '<ul class="ticks">'
-        "<li>Suivi des tâches en temps réel</li>"
-        "<li>Filtres par société, employé et statut</li>"
-        "<li>Compte dédié pour chaque employé</li>"
-        "</ul>"
-        "</div>"
-        '<div class="login-card">' + err
-        + '<form method="post" action="/login"><h2>Connexion</h2>'
-        '<label>Nom d\'utilisateur<input type="text" name="username" required autofocus></label>'
-        '<label>Mot de passe<input type="password" name="password" required></label>'
-        '<button class="btn btn-primary btn-block" type="submit">Se connecter</button>'
-        "</form></div></div></main>"
-    )
-    return page("Connexion", body)
-
-
-def status_badge(status):
-    cls = {"À faire": "todo", "En cours": "doing", "Terminé": "done"}.get(status, "todo")
-    return '<span class="badge ' + cls + '">' + esc(status) + "</span>"
-
-
-def task_row(t):
-    desc = ""
-    if t["description"]:
-        desc = '<br><span class="muted">' + esc(t["description"]) + "</span>"
-    return (
-        "<tr><td>" + esc(t["company_name"]) + "</td><td>" + esc(t["employee_name"]) + "</td>"
-        "<td><strong>" + esc(t["title"]) + "</strong>" + desc + "</td>"
-        "<td>" + status_badge(t["status"]) + "</td>"
-        "<td>" + esc(t["due_date"] or "—") + "</td>"
-        "<td>" + esc(t["updated_at"]) + "</td></tr>"
-    )
-
-
-def filter_form(companies, employees, societe, employe, statut):
-    def opts(items, label_all, selected):
-        out = ['<option value="">' + label_all + "</option>"]
-        for it in items:
-            sel = " selected" if str(it["id"]) == selected else ""
-            out.append('<option value="' + str(it["id"]) + '"' + sel + ">" + esc(it["name"]) + "</option>")
-        return "".join(out)
-
-    stat_opts = ['<option value="">Tous les statuts</option>']
-    for s in STATUTS:
-        sel = " selected" if s == statut else ""
-        stat_opts.append('<option value="' + esc(s) + '"' + sel + ">" + esc(s) + "</option>")
-    return (
-        '<form class="filters" method="get" action="/">'
-        '<select name="societe">' + opts(companies, "Toutes les sociétés", societe) + "</select>"
-        '<select name="employe">' + opts(employees, "Tous les employés", employe) + "</select>"
-        '<select name="statut">' + "".join(stat_opts) + "</select>"
-        '<button class="btn btn-primary" type="submit">Filtrer</button>'
-        '<a class="btn btn-ghost" href="/">Réinitialiser</a>'
-        "</form>"
-    )
-
-
-def company_card(c, stats):
-    n_emp, n_tasks, n_done = stats
-    return (
-        '<a class="company" href="/societe?id=' + str(c["id"]) + '">'
-        '<div class="cname">' + esc(c["name"]) + "</div>"
-        '<div class="chips"><span class="chip">' + str(n_emp) + " employés</span>"
-        '<span class="chip">' + str(n_tasks) + " tâches</span>"
-        '<span class="chip">' + str(n_done) + " terminées</span></div></a>"
-    )
-
-
-def dashboard_html(user, companies, employees, tasks, societe, employe, statut):
-    filtered = [
-        t for t in tasks
-        if (not societe or str(t["company_id"]) == societe)
-        and (not employe or str(t["employee_id"]) == employe)
-        and (not statut or t["status"] == statut)
-    ]
-    done = sum(1 for t in tasks if t["status"] == "Terminé")
-    cards = (
-        '<div class="stats">'
-        '<div class="stat"><div class="num">' + str(len(companies)) + '</div><div class="lbl">Sociétés</div></div>'
-        '<div class="stat"><div class="num">' + str(len(employees)) + '</div><div class="lbl">Employés</div></div>'
-        '<div class="stat"><div class="num">' + str(len(tasks)) + '</div><div class="lbl">Tâches suivies</div></div>'
-        '<div class="stat"><div class="num">' + str(done) + '</div><div class="lbl">Tâches terminées</div></div>'
-        "</div>"
-    )
-    form = filter_form(companies, employees, societe, employe, statut)
-    if filtered:
-        rows = "".join(task_row(t) for t in filtered)
-    else:
-        rows = '<tr><td colspan="6" class="muted">Aucune tâche ne correspond aux filtres.</td></tr>'
-    stats = {}
-    for c in companies:
-        emps = [e for e in employees if e["company_id"] == c["id"]]
-        tks = [t for t in tasks if t["company_id"] == c["id"]]
-        stats[c["id"]] = (len(emps), len(tks), sum(1 for t in tks if t["status"] == "Terminé"))
-    grid = "".join(company_card(c, stats[c["id"]]) for c in companies)
-    body = (
-        '<main class="wrap">'
-        '<section class="hero">'
-        '<span class="eyebrow">Tableau de bord</span>'
-        "<h1>Tout le travail de vos sociétés,<br>en un seul endroit.</h1>"
-        '<p class="sub">Suivez les tâches de chaque société et de chaque employé : statut, échéance et dernière mise à jour.</p>'
-        '<div class="hero-actions">'
-        '<a class="btn btn-primary" href="#societes">Voir les sociétés</a>'
-        '<a class="btn btn-ghost" href="#activite">Voir l\'activité</a>'
-        "</div></section>"
-        + cards
-        + '<section class="panel" id="activite"><div class="panel-head"><h2>Activité de toutes les sociétés</h2></div>' + form
-        + "<table><thead><tr><th>Société</th><th>Employé</th><th>Tâche</th><th>Statut</th><th>Échéance</th><th>Dernière mise à jour</th></tr></thead>"
-        + "<tbody>" + rows + "</tbody></table></section>"
-        + '<section id="societes"><div class="panel-head"><h2>Vos sociétés</h2></div><div class="companies">' + grid + "</div></section>"
-        "</main>"
-    )
-    return page("Tableau de bord", body, user)
-
-
-def company_html(user, company, employees, tasks):
-    done = sum(1 for t in tasks if t["status"] == "Terminé")
-    emp_cards = []
-    for e in employees:
-        open_count = sum(1 for t in tasks if t["employee_id"] == e["id"] and t["status"] != "Terminé")
-        emp_cards.append(
-            '<div class="emp"><div class="ename">' + esc(e["name"]) + '</div>'
-            '<div class="erole">' + esc(e["role"]) + '</div>'
-            '<div class="email">' + esc(e["email"]) + '</div>'
-            '<div class="chips"><span class="chip">' + str(open_count) + " tâche(s) en cours</span></div></div>"
-        )
-    if not emp_cards:
-        emp_cards = ['<p class="muted">Aucun employé.</p>']
-    task_rows = []
-    for t in tasks:
-        task_rows.append(
-            "<tr><td>" + esc(t["employee_name"]) + "</td><td><strong>" + esc(t["title"]) + "</strong></td>"
-            "<td>" + status_badge(t["status"]) + "</td><td>" + esc(t["due_date"] or "—") + "</td><td>" + esc(t["updated_at"]) + "</td></tr>"
-        )
-    if not task_rows:
-        task_rows = ['<tr><td colspan="5" class="muted">Aucune tâche.</td></tr>']
-    body = (
-        '<main class="wrap">'
-        '<section class="hero">'
-        '<div><a class="btn btn-ghost" href="/">← Tableau de bord</a></div>'
-        '<span class="eyebrow">Société</span>'
-        "<h1>" + esc(company["name"]) + "</h1>"
-        '<div class="chips"><span class="chip">' + str(len(employees)) + " employés</span>"
-        '<span class="chip">' + str(len(tasks)) + " tâches</span>"
-        '<span class="chip">' + str(done) + " terminées</span></div>"
-        "</section>"
-        '<div class="panel-head"><h2>Employés</h2></div>'
-        '<div class="emp-grid">' + "".join(emp_cards) + "</div>"
-        + '<section class="panel"><div class="panel-head"><h2>Travail effectué</h2></div><table><thead><tr><th>Employé</th><th>Tâche</th><th>Statut</th><th>Échéance</th><th>Dernière mise à jour</th></tr></thead><tbody>'
-        + "".join(task_rows) + "</tbody></table></section>"
-        "</main>"
-    )
-    return page(company["name"], body, user)
-
-
-def compte_form_html(user, companies, error="", values=None):
-    values = values or {}
-
-    def val(name):
-        return esc(values.get(name, [""])[0])
-
-    err = '<p class="error">' + esc(error) + "</p>" if error else ""
-    options = []
-    for c in companies:
-        selected = " selected" if str(c["id"]) == values.get("societe", [""])[0] else ""
-        options.append('<option value="' + str(c["id"]) + '"' + selected + ">" + esc(c["name"]) + "</option>")
-    body = (
-        '<main class="wrap">'
-        '<section class="hero" style="padding:48px 0 24px">'
-        '<span class="eyebrow">Administration</span>'
-        "<h1>Ajouter un employé</h1>"
-        '<p class="sub">Crée la fiche employé et son compte de connexion (rôle : employé). Le mot de passe est stocké haché, jamais en clair.</p>'
-        '<div style="margin-top:18px"><a class="btn btn-ghost" href="/">← Tableau de bord</a></div>'
-        "</section>"
-        '<div class="form-card">' + err
-        + '<form method="post" action="/compte/nouveau">'
-        '<label>Société *<select name="societe">' + "".join(options) + "</select></label>"
-        '<label>Nom complet *<input type="text" name="nom" value="' + val("nom") + '" required></label>'
-        '<label>Poste<input type="text" name="poste" value="' + val("poste") + '"></label>'
-        '<label>Email<input type="email" name="email" value="' + val("email") + '"></label>'
-        '<label>Nom d\'utilisateur *<input type="text" name="username" value="' + val("username") + '" required></label>'
-        '<label>Mot de passe *<input type="password" name="password" required></label>'
-        '<button class="btn btn-primary btn-block" type="submit">Créer le compte</button>'
-        "</form></div></main>"
-    )
-    return page("Ajouter un employé", body, user)
+def to_float(value):
+    try:
+        return round(float(str(value).replace(",", ".").strip()), 2)
+    except (ValueError, TypeError):
+        return 0.0
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -448,6 +109,26 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         for key, value in extra_headers or []:
             self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_file(self, path, mime, download_name=None):
+        with open(path, "rb") as fh:
+            data = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if download_name:
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download_name))
         self.end_headers()
         self.wfile.write(data)
 
@@ -472,17 +153,37 @@ class Handler(BaseHTTPRequestHandler):
             "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > ?",
             (token, int(time.time()) - SESSION_DURATION),
         ).fetchone()
+        if not row:
+            db.close()
+            return None
+        user = dict(row)
+        emp = db.execute("SELECT company_id FROM employees WHERE user_id = ?", (user["id"],)).fetchone()
+        user["company_id"] = emp["company_id"] if emp else None
         db.close()
-        return row
+        return user
+
+    def read_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def can_edit_company(self, user, cid):
+        if user["role"] == "admin":
+            return True
+        return user["role"] == "responsable" and user.get("company_id") == int(cid)
+
+    def in_scope(self, user, cid):
+        if user["role"] == "admin":
+            return True
+        return user.get("company_id") == int(cid)
 
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
         if path == "/login":
-            if self.current_user() is not None:
+            if self.current_user():
                 return self.redirect("/")
-            return self.send_html(login_html())
+            return self.send_html(views.login_html())
         if path == "/logout":
             token = self.get_session_token()
             if token:
@@ -491,30 +192,96 @@ class Handler(BaseHTTPRequestHandler):
                 db.commit()
                 db.close()
             return self.redirect("/login", [("Set-Cookie", "session=; HttpOnly; Path=/; Max-Age=0")])
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if path.startswith("/static/"):
+            name = path[len("/static/"):]
+            if name in STATIC_FILES:
+                return self.send_file(os.path.join(STATIC_DIR, name), STATIC_FILES[name])
+            self.send_response(404)
+            self.end_headers()
+            return
         user = self.current_user()
-        if user is None:
+        if not user:
             return self.redirect("/login")
         if path == "/":
-            return self.render_dashboard(user, query)
+            if user["role"] == "admin":
+                return self.render_dashboard(user)
+            if user.get("company_id"):
+                return self.redirect("/societe?id=%d" % user["company_id"])
+            return self.send_html(views.simple_message_page("Accès restreint", "Votre compte n'est rattaché à aucune société. Contactez l'administrateur.", user), status=403)
         if path == "/societe":
             return self.render_company(user, query)
+        if path == "/calendrier":
+            return self.render_calendar(user, query)
+        if path == "/documents":
+            return self.render_documents(user, query)
+        if path == "/document":
+            return self.download_document(user, query)
+        if path == "/chat":
+            return self.send_html(views.chat_html(user))
         if path == "/compte/nouveau":
-            return self.render_new_account(user)
-        self.send_html(page("Introuvable", '<main class="wrap"><section class="hero"><h1>Page introuvable</h1></section></main>', user), status=404)
+            if user["role"] != "admin":
+                return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+            db = get_db()
+            companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+            db.close()
+            return self.send_html(views.compte_form_html(user, companies))
+        self.send_html(views.simple_message_page("Introuvable", "Cette page n'existe pas.", user), status=404)
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        length = int(self.headers.get("Content-Length") or 0)
-        body = parse_qs(self.rfile.read(length).decode("utf-8"))
-        if parsed.path == "/compte/nouveau":
-            user = self.current_user()
-            if user is None:
-                return self.redirect("/login")
-            if user["role"] != "admin":
-                return self.send_html(page("Interdit", '<main class="wrap"><section class="hero"><h1>Réservé à l\'administrateur</h1></section></main>', user), status=403)
-            return self.create_account(user, body)
-        if parsed.path != "/login":
+        path = parsed.path
+        content_type = self.headers.get("Content-Type") or ""
+        if path == "/login":
+            body = parse_qs(self.read_body().decode("utf-8"))
+            return self.handle_login(body)
+        user = self.current_user()
+        if not user:
             return self.redirect("/login")
+        if "multipart/form-data" in content_type:
+            body = self.read_body()
+            if len(body) > MAX_UPLOAD + 1024 * 1024:
+                return self.send_html(views.simple_message_page("Fichier trop gros", "Max 10 Mo.", user), status=413)
+            fields, files = parse_multipart(body, content_type)
+        else:
+            fields, files = parse_qs(self.read_body().decode("utf-8")), {}
+        if path == "/chat/message":
+            db = get_db()
+            reply = chatbot.answer(fields.get("message", [""])[0], db, user)
+            db.close()
+            return self.send_json({"reply": reply})
+        if path == "/compte/nouveau":
+            if user["role"] != "admin":
+                return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+            return self.create_account(user, fields)
+        if path == "/societe/nouvelle":
+            if user["role"] != "admin":
+                return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+            return self.create_company(user, fields)
+        if path == "/kpi/nouvelle":
+            if user["role"] != "admin":
+                return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+            return self.create_kpi(user, fields)
+        if path == "/tache/nouvelle":
+            return self.create_task(user, fields)
+        if path == "/objectif/nouveau":
+            return self.create_objective(user, fields)
+        if path == "/client/nouveau":
+            return self.create_client(user, fields)
+        if path == "/facture/enregistrer":
+            return self.save_invoice(user, fields)
+        if path == "/facture/import":
+            return self.import_invoice(user, fields, files)
+        if path == "/documents/upload":
+            return self.upload_document(user, fields, files)
+        if path == "/document/supprimer":
+            return self.delete_document(user, fields)
+        return self.redirect("/")
+
+    def handle_login(self, body):
         username = body.get("username", [""])[0].strip()
         password = body.get("password", [""])[0]
         db = get_db()
@@ -523,54 +290,12 @@ class Handler(BaseHTTPRequestHandler):
         ok = row is not None and verify_password(password, row["salt"], row["password_hash"])
         if not ok:
             db.close()
-            return self.send_html(login_html("Identifiants incorrects."), status=401)
+            return self.send_html(views.login_html("Identifiants incorrects."), status=401)
         token = secrets.token_hex(32)
-        db.execute(
-            "INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)",
-            (token, row["id"], int(time.time())),
-        )
+        db.execute("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)", (token, row["id"], int(time.time())))
         db.commit()
         db.close()
         self.redirect("/", [("Set-Cookie", "session=" + token + "; HttpOnly; Path=/; SameSite=Lax")])
-
-    def render_dashboard(self, user, query):
-        societe = query.get("societe", [""])[0]
-        employe = query.get("employe", [""])[0]
-        statut = query.get("statut", [""])[0]
-        db = get_db()
-        companies = db.execute("SELECT * FROM companies ORDER BY name").fetchall()
-        employees = db.execute("SELECT * FROM employees ORDER BY name").fetchall()
-        tasks = db.execute(
-            "SELECT t.*, c.name AS company_name, e.name AS employee_name "
-            "FROM tasks t JOIN companies c ON c.id = t.company_id JOIN employees e ON e.id = t.employee_id "
-            "ORDER BY t.updated_at DESC, t.id DESC"
-        ).fetchall()
-        db.close()
-        self.send_html(dashboard_html(user, companies, employees, tasks, societe, employe, statut))
-
-    def render_company(self, user, query):
-        cid = query.get("id", [""])[0]
-        db = get_db()
-        company = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
-        if company is None:
-            db.close()
-            return self.send_html(page("Introuvable", '<main class="wrap"><section class="hero"><h1>Société introuvable</h1></section></main>', user), status=404)
-        employees = db.execute("SELECT * FROM employees WHERE company_id = ? ORDER BY name", (cid,)).fetchall()
-        tasks = db.execute(
-            "SELECT t.*, e.name AS employee_name FROM tasks t JOIN employees e ON e.id = t.employee_id "
-            "WHERE t.company_id = ? ORDER BY t.updated_at DESC, t.id DESC",
-            (cid,),
-        ).fetchall()
-        db.close()
-        self.send_html(company_html(user, company, employees, tasks))
-
-    def render_new_account(self, user):
-        if user["role"] != "admin":
-            return self.send_html(page("Interdit", '<main class="wrap"><section class="hero"><h1>Réservé à l\'administrateur</h1></section></main>', user), status=403)
-        db = get_db()
-        companies = db.execute("SELECT * FROM companies ORDER BY name").fetchall()
-        db.close()
-        self.send_html(compte_form_html(user, companies))
 
     def create_account(self, user, body):
         username = body.get("username", [""])[0].strip()
@@ -579,12 +304,15 @@ class Handler(BaseHTTPRequestHandler):
         poste = body.get("poste", [""])[0].strip()
         email = body.get("email", [""])[0].strip()
         societe = body.get("societe", [""])[0]
+        role = body.get("role", ["employe"])[0]
+        if role not in ("employe", "responsable", "admin"):
+            role = "employe"
         db = get_db()
-        companies = db.execute("SELECT * FROM companies ORDER BY name").fetchall()
+        companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
 
         def fail(message):
             db.close()
-            self.send_html(compte_form_html(user, companies, message, body), status=400)
+            self.send_html(views.compte_form_html(user, companies, message, body), status=400)
 
         if not username or not password or not nom or not societe:
             return fail("Les champs marqués d'un * sont obligatoires.")
@@ -593,10 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         if not db.execute("SELECT 1 FROM companies WHERE id = ?", (societe,)).fetchone():
             return fail("Société inconnue.")
         salt, digest = hash_password(password)
-        cursor = db.execute(
-            "INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'employe')",
-            (username, salt, digest),
-        )
+        cursor = db.execute("INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, ?)", (username, salt, digest, role))
         db.execute(
             "INSERT INTO employees (company_id, name, role, email, user_id) VALUES (?, ?, ?, ?, ?)",
             (societe, nom, poste, email, cursor.lastrowid),
@@ -605,11 +330,349 @@ class Handler(BaseHTTPRequestHandler):
         db.close()
         self.redirect("/societe?id=" + societe)
 
+    def create_company(self, user, body):
+        name = body.get("name", [""])[0].strip()
+        if not name:
+            return self.redirect("/")
+        db = get_db()
+        db.execute(
+            "INSERT INTO companies (name, secteur, ville, ice, is_mother, objectif_ca) VALUES (?, ?, ?, ?, 0, ?)",
+            (name, body.get("secteur", [""])[0].strip(), body.get("ville", [""])[0].strip(), body.get("ice", [""])[0].strip(), to_float(body.get("objectif_ca", ["0"])[0])),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/")
+
+    def create_kpi(self, user, body):
+        societe = body.get("societe", [""])[0]
+        month = body.get("month", [""])[0].strip()
+        if not re.match(r"^\d{4}-\d{2}$", month):
+            month = month_str(0)
+        db = get_db()
+        db.execute(
+            "INSERT INTO kpi_monthly (company_id, month, ca, depenses, tasks_total, tasks_done) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(company_id, month) DO UPDATE SET ca=excluded.ca, depenses=excluded.depenses, tasks_total=excluded.tasks_total, tasks_done=excluded.tasks_done",
+            (societe, month, to_float(body.get("ca", ["0"])[0]), to_float(body.get("depenses", ["0"])[0]), int(body.get("tasks_total", ["0"])[0] or 0), int(body.get("tasks_done", ["0"])[0] or 0)),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#apercu")
+
+    def create_task(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        db = get_db()
+        db.execute(
+            "INSERT INTO tasks (company_id, employee_id, objective_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                societe,
+                body.get("employe", [""])[0] or db.execute("SELECT id FROM employees WHERE company_id = ? LIMIT 1", (societe,)).fetchone()["id"],
+                body.get("objectif", [""])[0] or None,
+                body.get("title", [""])[0].strip(),
+                body.get("description", [""])[0].strip(),
+                body.get("statut", ["À faire"])[0],
+                body.get("due_date", [""])[0] or None,
+                day_offset(0),
+            ),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#taches")
+
+    def create_objective(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        db = get_db()
+        db.execute(
+            "INSERT INTO objectives (company_id, label, target, deadline, created_at) VALUES (?, ?, ?, ?, ?)",
+            (societe, body.get("label", [""])[0].strip(), to_float(body.get("target", ["0"])[0]), body.get("deadline", [""])[0] or None, day_offset(0)),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#objectifs")
+
+    def create_client(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        db = get_db()
+        db.execute(
+            "INSERT INTO clients (company_id, name, contact, email, phone) VALUES (?, ?, ?, ?, ?)",
+            (societe, body.get("name", [""])[0].strip(), body.get("contact", [""])[0].strip(), body.get("email", [""])[0].strip(), body.get("phone", [""])[0].strip()),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#clients")
+
+    def save_invoice(self, user, fields):
+        societe = fields.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        db = get_db()
+        doc_id = fields.get("document_id", [""])[0] or None
+        db.execute(
+            "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                societe,
+                fields.get("type", ["recue"])[0],
+                fields.get("numero", [""])[0].strip(),
+                fields.get("date", [""])[0],
+                fields.get("echeance", [""])[0],
+                fields.get("fournisseur", [""])[0].strip(),
+                fields.get("prestation", [""])[0].strip(),
+                to_float(fields.get("ht", ["0"])[0]),
+                to_float(fields.get("tva", ["0"])[0]),
+                to_float(fields.get("ttc", ["0"])[0]),
+                fields.get("statut", ["brouillon"])[0],
+                doc_id,
+                "",
+                day_offset(0),
+            ),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#factures")
+
+    def import_invoice(self, user, fields, files):
+        societe = fields.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez importer que pour votre société.", user), status=403)
+        finfo = files.get("file")
+        if not finfo:
+            return self.redirect("/societe?id=" + societe + "#factures")
+        stored, mime, err = save_upload(finfo)
+        if err:
+            return self.send_html(views.simple_message_page("Import impossible", err, user), status=400)
+        path = os.path.join(UPLOAD_DIR, stored)
+        raw_text = ocr.extract_text(path)
+        parsed = ocr.parse_invoice(raw_text)
+        db = get_db()
+        cur = db.execute(
+            "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (societe, os.path.basename(finfo["filename"]), stored, mime, len(finfo["data"]), user["username"], day_offset(0)),
+        )
+        doc_id = cur.lastrowid
+        db.commit()
+        db.close()
+        doc = {"id": doc_id, "name": os.path.basename(finfo["filename"]), "mime": mime}
+        self.send_html(views.ocr_result_html(user, societe, doc, parsed, raw_text))
+
+    def upload_document(self, user, fields, files):
+        finfo = files.get("file")
+        if not finfo:
+            return self.redirect("/documents")
+        societe = fields.get("societe", [""])[0] or None
+        if societe and not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Espace documentaire réservé à votre société.", user), status=403)
+        stored, mime, err = save_upload(finfo)
+        if err:
+            db = get_db()
+            docs, companies = self.documents_data(user, {}, "")
+            db.close()
+            return self.send_html(views.documents_html(user, docs, companies, "", "", False, err), status=400)
+        name = fields.get("name", [""])[0].strip() or os.path.basename(finfo["filename"])
+        db = get_db()
+        db.execute(
+            "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (societe, name, stored, mime, len(finfo["data"]), user["username"], day_offset(0)),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/documents")
+
+    def delete_document(self, user, fields):
+        if user["role"] != "admin":
+            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+        did = fields.get("id", [""])[0]
+        db = get_db()
+        row = db.execute("SELECT * FROM documents WHERE id = ?", (did,)).fetchone()
+        if row:
+            try:
+                os.remove(os.path.join(UPLOAD_DIR, row["stored_name"]))
+            except OSError:
+                pass
+            db.execute("DELETE FROM documents WHERE id = ?", (did,))
+            db.execute("UPDATE invoices SET document_id = NULL WHERE document_id = ?", (did,))
+            db.commit()
+        db.close()
+        self.redirect("/documents")
+
+    def download_document(self, user, query):
+        did = query.get("id", [""])[0]
+        db = get_db()
+        doc = db.execute("SELECT * FROM documents WHERE id = ?", (did,)).fetchone()
+        db.close()
+        if not doc:
+            return self.send_html(views.simple_message_page("Introuvable", "Document introuvable.", user), status=404)
+        if doc["company_id"] and not self.in_scope(user, doc["company_id"]):
+            return self.send_html(views.simple_message_page("Interdit", "Ce document appartient à une autre société.", user), status=403)
+        path = os.path.join(UPLOAD_DIR, doc["stored_name"])
+        if os.path.basename(path) != doc["stored_name"] or not os.path.isfile(path):
+            return self.send_html(views.simple_message_page("Introuvable", "Fichier absent sur le serveur.", user), status=404)
+        self.send_file(path, doc["mime"], doc["name"])
+
+    def documents_data(self, user, query, _unused):
+        q = query.get("q", [""])[0].strip()
+        societe = query.get("societe", [""])[0]
+        db = get_db()
+        sql = "SELECT d.*, c.name AS company_name FROM documents d LEFT JOIN companies c ON c.id = d.company_id WHERE 1=1"
+        params = []
+        if q:
+            sql += " AND d.name LIKE ?"
+            params.append("%" + q + "%")
+        if societe:
+            sql += " AND (d.company_id = ? OR d.company_id IS NULL)"
+            params.append(societe)
+        elif user["role"] != "admin" and user.get("company_id"):
+            sql += " AND (d.company_id = ? OR d.company_id IS NULL)"
+            params.append(user["company_id"])
+        sql += " ORDER BY d.uploaded_at DESC, d.id DESC"
+        docs = db.execute(sql, params).fetchall()
+        companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+        return docs, companies
+
+    def render_documents(self, user, query):
+        db = get_db()
+        docs, companies = self.documents_data(user, query, "")
+        db.close()
+        q = query.get("q", [""])[0]
+        societe = query.get("societe", [""])[0]
+        can_upload = user["role"] == "admin" or user["role"] == "responsable"
+        self.send_html(views.documents_html(user, docs, companies, q, societe, can_upload))
+
+    def dashboard_ctx(self, companies):
+        db = get_db()
+        month = db.execute("SELECT MAX(month) FROM kpi_monthly").fetchone()[0] or month_str(0)
+        rows = []
+        for c in companies:
+            k = db.execute("SELECT * FROM kpi_monthly WHERE company_id = ? AND month = ?", (c["id"], month)).fetchone()
+            ca = k["ca"] if k else 0
+            dep = k["depenses"] if k else 0
+            tt = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE company_id = ?", (c["id"],)).fetchone()["n"]
+            td = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE company_id = ? AND status = 'Terminé'", (c["id"],)).fetchone()["n"]
+            obj = db.execute("SELECT * FROM objectives WHERE company_id = ? ORDER BY id DESC LIMIT 1", (c["id"],)).fetchone()
+            if obj:
+                ot = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE objective_id = ?", (obj["id"],)).fetchone()["n"]
+                od = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE objective_id = ? AND status = 'Terminé'", (obj["id"],)).fetchone()["n"]
+                pct = 100 * od / ot if ot else (100 * ca / c["objectif_ca"] if c["objectif_ca"] else 0)
+            else:
+                pct = 100 * ca / c["objectif_ca"] if c["objectif_ca"] else 0
+            row = dict(c)
+            row.update(ca=ca, dep=dep, benef=ca - dep, marge=(100 * (ca - dep) / ca) if ca else 0, obj_pct=pct, tt=tt, td=td)
+            rows.append(row)
+        filiales = [r for r in rows if not r["is_mother"]]
+        ca_t = sum(r["ca"] for r in filiales)
+        dep_t = sum(r["dep"] for r in filiales)
+        totals = {
+            "ca": ca_t,
+            "dep": dep_t,
+            "benefice": ca_t - dep_t,
+            "marge": (100 * (ca_t - dep_t) / ca_t) if ca_t else 0,
+            "tasks_done": sum(r["td"] for r in rows),
+            "tasks_total": sum(r["tt"] for r in rows),
+            "creances": db.execute("SELECT COALESCE(SUM(ttc),0) AS s FROM invoices WHERE type='emise' AND statut='impayée'").fetchone()["s"],
+        }
+        alerts = []
+        imp = db.execute("SELECT i.*, c.name AS cn FROM invoices i JOIN companies c ON c.id=i.company_id WHERE i.type='emise' AND i.statut='impayée' ORDER BY i.echeance LIMIT 5").fetchall()
+        for i in imp:
+            alerts.append("Facture émise impayée : %s — %s — %.2f MAD (échéance %s)" % (i["numero"], i["cn"], i["ttc"], i["echeance"] or "?"))
+        a_venir = db.execute("SELECT COUNT(*) AS n FROM invoices WHERE statut='à venir'").fetchone()["n"]
+        if a_venir:
+            alerts.append("%d facture(s) à venir ce mois-ci." % a_venir)
+        late = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE status != 'Terminé' AND due_date < ?", (day_offset(0),)).fetchone()["n"]
+        if late:
+            alerts.append("%d tâche(s) en retard." % late)
+        chart_benef = charts.bar_chart([(r["name"], r["benef"]) for r in filiales], color="#14171c")
+        all_tasks = db.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
+        donut = charts.donut_chart([(s["status"], s["n"], c) for s, c in zip(all_tasks, ["#b97a0a", "#1d4ed8", "#177a4c"])])
+        months = db.execute("SELECT DISTINCT month FROM kpi_monthly ORDER BY month DESC LIMIT 3").fetchall()
+        months = sorted(m["month"] for m in months)
+        series = []
+        for m in months:
+            v = db.execute("SELECT COALESCE(SUM(ca),0) AS s FROM kpi_monthly k JOIN companies c ON c.id=k.company_id WHERE k.month=? AND c.is_mother=0", (m,)).fetchone()["s"]
+            series.append(v)
+        chart_line = charts.line_chart([("CA groupe", series, "#14171c")], [month_label(m) for m in months])
+        db.close()
+        return totals, rows, chart_benef, donut, chart_line, alerts
+
+    def render_dashboard(self, user):
+        db = get_db()
+        companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+        db.close()
+        totals, rows, chart_benef, donut, chart_line, alerts = self.dashboard_ctx(companies)
+        self.send_html(views.dashboard_html(user, totals, rows, chart_benef, donut, chart_line, alerts, views.societe_form_html(), views.kpi_form_html(companies)))
+
+    def render_company(self, user, query):
+        cid = query.get("id", [""])[0]
+        if not cid or not self.in_scope(user, cid):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez voir que votre société.", user), status=403)
+        db = get_db()
+        c = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
+        if not c:
+            db.close()
+            return self.send_html(views.simple_message_page("Introuvable", "Société introuvable.", user), status=404)
+        kpis = db.execute("SELECT * FROM kpi_monthly WHERE company_id = ? ORDER BY month DESC LIMIT 3", (cid,)).fetchall()
+        kpis = sorted(kpis, key=lambda r: r["month"])
+        chart_line = charts.line_chart([("CA", [k["ca"] for k in kpis], "#14171c"), ("Dépenses", [k["depenses"] for k in kpis], "#b97a0a")], [month_label(k["month"]) for k in kpis])
+        employees = db.execute("SELECT e.*, u.username FROM employees e LEFT JOIN users u ON u.id = e.user_id WHERE e.company_id = ? ORDER BY e.name", (cid,)).fetchall()
+        clients = db.execute("SELECT * FROM clients WHERE company_id = ? ORDER BY name", (cid,)).fetchall()
+        tasks = db.execute(
+            "SELECT t.*, e.name AS employee_name, o.label AS obj_label FROM tasks t JOIN employees e ON e.id = t.employee_id LEFT JOIN objectives o ON o.id = t.objective_id WHERE t.company_id = ? ORDER BY t.due_date, t.id",
+            (cid,),
+        ).fetchall()
+        objectives = []
+        for o in db.execute("SELECT * FROM objectives WHERE company_id = ? ORDER BY id", (cid,)).fetchall():
+            ot = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE objective_id = ?", (o["id"],)).fetchone()["n"]
+            od = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE objective_id = ? AND status = 'Terminé'", (o["id"],)).fetchone()["n"]
+            objectives.append(dict(o, total=ot, done=od, pct=int(100 * od / ot) if ot else 0))
+        invoices = db.execute("SELECT * FROM invoices WHERE company_id = ? ORDER BY date DESC, id DESC", (cid,)).fetchall()
+        docs = db.execute("SELECT * FROM documents WHERE company_id = ? OR company_id IS NULL ORDER BY uploaded_at DESC", (cid,)).fetchall()
+        db.close()
+        can_edit = self.can_edit_company(user, cid)
+        self.send_html(views.company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit))
+
+    def render_calendar(self, user, query):
+        m = query.get("mois", [""])[0]
+        if not re.match(r"^\d{4}-\d{2}$", m):
+            m = month_str(0)
+        year, month = int(m[:4]), int(m[5:7])
+        today = day_offset(0)
+        first_wd, ndays = cal.monthrange(year, month)
+        db = get_db()
+        sql = "SELECT t.*, c.name AS company_name, e.name AS employee_name FROM tasks t JOIN companies c ON c.id = t.company_id JOIN employees e ON e.id = t.employee_id WHERE t.due_date LIKE ?"
+        params = [m + "-%"]
+        if user["role"] != "admin" and user.get("company_id"):
+            sql += " AND t.company_id = ?"
+            params.append(user["company_id"])
+        tasks = db.execute(sql, params).fetchall()
+        db.close()
+        by_day = {}
+        for t in tasks:
+            by_day.setdefault(t["due_date"], []).append(t)
+        cells = [None] * first_wd
+        for d in range(1, ndays + 1):
+            dstr = "%04d-%02d-%02d" % (year, month, d)
+            cells.append({"date": dstr, "num": d, "tasks": by_day.get(dstr, [])})
+        prev_m = month_str(-1) if m != month_str(-1) else m
+        y2, m2 = year, month - 1
+        if m2 == 0:
+            m2, y2 = 12, year - 1
+        prev_m = "%04d-%02d" % (y2, m2)
+        y3, m3 = year, month + 1
+        if m3 == 13:
+            m3, y3 = 1, year + 1
+        next_m = "%04d-%02d" % (y3, m3)
+        db = get_db()
+        recos = chatbot.recommendations(db, None if user["role"] == "admin" else user.get("company_id"))
+        db.close()
+        self.send_html(views.calendar_html(user, year, month, {"today": today, "cells": cells}, recos, prev_m, next_m))
+
 
 def main():
     init_db()
     server = HTTPServer((HOST, PORT), Handler)
-    print("Portail Groupe disponible sur http://" + HOST + ":" + str(PORT) + "  (Ctrl+C pour arrêter)")
+    print("AZER Portail disponible sur http://%s:%d  (Ctrl+C pour arrêter)" % (HOST, PORT))
     server.serve_forever()
 
 

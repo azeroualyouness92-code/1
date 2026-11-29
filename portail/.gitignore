@@ -1,4 +1,5 @@
 portail.db
 server.log
+uploads/
 __pycache__/
 *.pyc
