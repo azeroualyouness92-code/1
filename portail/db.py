@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "portail.db")
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
-SCHEMA_VERSION = 2
+IMPORT_DIR = os.path.join(BASE_DIR, "imports")
+SCHEMA_VERSION = 3
 
 STATUTS_TACHES = ["À faire", "En cours", "Terminé"]
 STATUTS_FACTURES = ["brouillon", "à venir", "émise", "payée", "impayée"]
@@ -31,7 +32,78 @@ CREATE TABLE IF NOT EXISTS companies (
     ville TEXT NOT NULL DEFAULT '',
     ice TEXT NOT NULL DEFAULT '',
     is_mother INTEGER NOT NULL DEFAULT 0,
-    objectif_ca REAL NOT NULL DEFAULT 0
+    objectif_ca REAL NOT NULL DEFAULT 0,
+    forme_juridique TEXT NOT NULL DEFAULT '',
+    capital REAL NOT NULL DEFAULT 0,
+    rc TEXT NOT NULL DEFAULT '',
+    nif TEXT NOT NULL DEFAULT '',
+    cnss TEXT NOT NULL DEFAULT '',
+    patente TEXT NOT NULL DEFAULT '',
+    date_creation TEXT NOT NULL DEFAULT '',
+    adresse TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
+    telephone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    site_web TEXT NOT NULL DEFAULT '',
+    banque TEXT NOT NULL DEFAULT '',
+    agence TEXT NOT NULL DEFAULT '',
+    rib TEXT NOT NULL DEFAULT '',
+    statut TEXT NOT NULL DEFAULT 'active',
+    description TEXT NOT NULL DEFAULT '',
+    couleur TEXT NOT NULL DEFAULT '',
+    logo TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS accounts (
+    code TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    classe TEXT NOT NULL DEFAULT '',
+    type TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    date TEXT NOT NULL,
+    journal TEXT NOT NULL DEFAULT 'OD',
+    piece TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'manuel',
+    invoice_id INTEGER REFERENCES invoices(id),
+    batch_id INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entry_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL REFERENCES entries(id),
+    account_code TEXT NOT NULL REFERENCES accounts(code),
+    debit REAL NOT NULL DEFAULT 0,
+    credit REAL NOT NULL DEFAULT 0,
+    label TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS import_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    fmt TEXT NOT NULL DEFAULT '',
+    nb_lignes INTEGER NOT NULL DEFAULT 0,
+    nb_pieces INTEGER NOT NULL DEFAULT 0,
+    erreurs TEXT NOT NULL DEFAULT '',
+    statut TEXT NOT NULL DEFAULT 'en attente',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS import_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER NOT NULL REFERENCES import_batches(id),
+    line_no INTEGER NOT NULL,
+    journal TEXT NOT NULL DEFAULT '',
+    piece TEXT NOT NULL DEFAULT '',
+    compte TEXT NOT NULL DEFAULT '',
+    libelle TEXT NOT NULL DEFAULT '',
+    montant REAL NOT NULL DEFAULT 0,
+    sens TEXT NOT NULL DEFAULT '',
+    date TEXT NOT NULL DEFAULT '',
+    echeance TEXT NOT NULL DEFAULT '',
+    societe TEXT NOT NULL DEFAULT '',
+    erreur TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS employees (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,20 +227,45 @@ def month_label(m):
     return "%s/%s" % (mm, y)
 
 
+COMPANY_COLUMNS_V3 = ["forme_juridique", "rc", "nif", "cnss", "patente", "date_creation", "adresse", "region", "telephone", "email", "site_web", "banque", "agence", "rib", "statut", "description", "couleur", "logo"]
+
+
 def init_db():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     db = get_db()
     db.executescript(SCHEMA)
     row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     version = int(row["value"]) if row else 0
-    if version < SCHEMA_VERSION:
+    if version < 2:
         db.execute("PRAGMA foreign_keys = OFF")
         for table in ALL_TABLES:
             db.execute("DROP TABLE IF EXISTS " + table)
         db.executescript(SCHEMA)
         db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         seed(db)
+        from compta import rebuild_from_invoices, seed_accounts
+
+        seed_accounts(db)
+        rebuild_from_invoices(db)
         db.commit()
+        db.close()
+        return
+    if version < 3:
+        cols = [r[1] for r in db.execute("PRAGMA table_info(companies)").fetchall()]
+        for col in COMPANY_COLUMNS_V3:
+            if col not in cols:
+                db.execute("ALTER TABLE companies ADD COLUMN " + col + " TEXT NOT NULL DEFAULT ''")
+        if "capital" not in cols:
+            db.execute("ALTER TABLE companies ADD COLUMN capital REAL NOT NULL DEFAULT 0")
+        db.execute("UPDATE companies SET statut = 'active' WHERE statut = ''")
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '3')")
+        db.commit()
+    from compta import rebuild_from_invoices, seed_accounts
+
+    seed_accounts(db)
+    if not db.execute("SELECT COUNT(*) AS n FROM entries").fetchone()["n"]:
+        rebuild_from_invoices(db)
+    db.commit()
     db.close()
 
 

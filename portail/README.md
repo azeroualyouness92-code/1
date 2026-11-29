@@ -38,17 +38,26 @@ python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia
 - **Assistant IA (chat)** : `/chat` — assistant intégré hors-ligne basé sur tes données (tâches du jour, retards, objectifs, factures, résumé, société X). Point d'extension prévu pour brancher un LLM via clé API.
 - **Droits** : admin = tout ; responsable = sa société en édition ; employé = lecture seule de sa société.
 
+## v3 — Fiche société & Comptabilité groupe
+
+- **Fiche société complète** (`/societe?id=…` onglet « Fiche », éditable par l'admin via `/societe/editer`) : forme juridique, capital, RC, ICE, NIF, CNSS, patente, date de création, adresse, ville, région, téléphone, email, site web, banque, agence, RIB, statut, couleur de marque, description, objectif CA + **logo optionnel uploadé dans l'app** (affiché sur la fiche et le tableau de bord). Bouton **Imprimer / PDF** (impression navigateur).
+- **Comptabilité intégrée** (`/compta`) : le **CA est intégré automatiquement** depuis les factures émises (HT par mois) et les dépenses depuis les factures reçues. Chaque facture génère automatiquement ses écritures (émise → `411D / 7071C / 4441C` journal VTE ; reçue → `6111D / 3441D / 401C` journal ACH ; payée → règlement BNQ `5121` ↔ `411`/`401`). Saisie manuelle d'écritures OD avec **contrôle débit = crédit**, plan comptable PCGM simplifié extensible, rapports : **journal, grand livre, balance, déclaration TVA (4441 − 3441), CPC, balance âgée clients/fournisseurs**, trésorerie (compte 5121) et **vue consolidée du groupe** avec élimination des prestations inter-sociétés (factures AZER ADVISERS → filiales).
+- **Import Sage i7 / 100 (`.mae`)** : déposer le fichier dans **`portail/imports/`** (voir `imports/LISEZMOI.txt`) ou l'uploader dans `/compta/import`. Le parser tolérant reconnaît les exports délimités (`|`, `;`, tab, `,`) avec en-tête, le format positionnel i7 (`EcrXXXXX.DAT`) et le CSV. Aperçu pièce par pièce avec contrôle d'équilibre avant **validation** (les pièces déséquilibrées sont signalées et ignorées). Historique des lots dans la page d'import.
+- **Droits compta** : admin = tout (y compris consolidé « groupe » et régénération) ; responsable = lecture/édition de sa société uniquement.
+
 ## Structure
 
-- `app.py` — serveur HTTP, routes, droits, upload/download, endpoint chat
-- `db.py` — schéma SQLite v2 + données de démo (mère + 14 filiales, clients, objectifs, tâches, factures, KPI 3 mois, documents)
-- `views.py` — pages HTML + thème (Pico en base, thème perso par-dessus)
+- `app.py` — serveur HTTP, routes, droits, upload/download, compta, import Sage
+- `db.py` — schéma SQLite **v3** (migration auto v2→v3) + données de démo (mère + 14 filiales, clients, objectifs, tâches, factures, KPI 3 mois, documents)
+- `compta.py` — plan comptable, écritures (validation équilibre), rapports (journal, grand livre, balance, TVA, CPC, balance âgée, consolidé), parser `.mae`
+- `views.py` — pages HTML + thème (Pico en base, thème perso par-dessus) + fiches compta
 - `charts.py` — graphiques SVG (barres, donut, courbe, progression)
 - `ocr.py` — extraction texte facture + parsing + génération du PDF de démo
 - `chatbot.py` — assistant rule-based
 - `test_app.py` — tests (`python3 -m pytest test_app.py` ou exécution manuelle)
 - `static/` — template Pico (MIT) + attribution
 - `uploads/` — fichiers uploadés (gitigné)
+- `imports/` — zone de dépôt des fichiers Sage `.mae` (gitigné)
 
 ## Tests
 

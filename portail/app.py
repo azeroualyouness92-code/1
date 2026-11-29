@@ -10,10 +10,14 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import chatbot
 import charts
+import compta
 import ocr
 import views
+from views import esc, fmt_mad
 from db import (
+    BASE_DIR,
     DB_PATH,
+    IMPORT_DIR,
     STATUTS_FACTURES,
     UPLOAD_DIR,
     day_offset,
@@ -71,7 +75,7 @@ def parse_multipart(body, content_type):
                 "data": data,
             }
         else:
-            fields[name.group(1)] = data.decode("utf-8", "replace")
+            fields.setdefault(name.group(1), []).append(data.decode("utf-8", "replace"))
     return fields, files
 
 
@@ -169,12 +173,18 @@ class Handler(BaseHTTPRequestHandler):
     def can_edit_company(self, user, cid):
         if user["role"] == "admin":
             return True
-        return user["role"] == "responsable" and user.get("company_id") == int(cid)
+        try:
+            return user["role"] == "responsable" and user.get("company_id") == int(cid)
+        except (ValueError, TypeError):
+            return False
 
     def in_scope(self, user, cid):
         if user["role"] == "admin":
             return True
-        return user.get("company_id") == int(cid)
+        try:
+            return user.get("company_id") == int(cid)
+        except (ValueError, TypeError):
+            return False
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -229,6 +239,12 @@ class Handler(BaseHTTPRequestHandler):
             companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
             db.close()
             return self.send_html(views.compte_form_html(user, companies))
+        if path == "/societe/editer":
+            return self.render_societe_edit(user, query)
+        if path == "/societe/logo":
+            return self.serve_logo(user, query)
+        if path == "/compta" or path.startswith("/compta/"):
+            return self.render_compta(user, path, query)
         self.send_html(views.simple_message_page("Introuvable", "Cette page n'existe pas.", user), status=404)
 
     def do_POST(self):
@@ -279,6 +295,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.upload_document(user, fields, files)
         if path == "/document/supprimer":
             return self.delete_document(user, fields)
+        if path == "/societe/editer":
+            return self.update_societe(user, fields, files)
+        if path == "/compta/ecriture":
+            return self.post_ecriture(user, fields)
+        if path == "/compta/plan":
+            return self.add_account(user, fields)
+        if path == "/compta/import":
+            return self.import_sage(user, fields, files)
+        if path == "/compta/import/valider":
+            return self.validate_import(user, fields)
+        if path == "/compta/regenerer":
+            return self.regenerer(user)
         return self.redirect("/")
 
     def handle_login(self, body):
@@ -543,12 +571,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def dashboard_ctx(self, companies):
         db = get_db()
-        month = db.execute("SELECT MAX(month) FROM kpi_monthly").fetchone()[0] or month_str(0)
+        month = month_str(0)
         rows = []
         for c in companies:
-            k = db.execute("SELECT * FROM kpi_monthly WHERE company_id = ? AND month = ?", (c["id"], month)).fetchone()
-            ca = k["ca"] if k else 0
-            dep = k["depenses"] if k else 0
+            ca = compta.ca_mois(db, c["id"], month)
+            dep = compta.depenses_mois(db, c["id"], month)
             tt = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE company_id = ?", (c["id"],)).fetchone()["n"]
             td = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE company_id = ? AND status = 'Terminé'", (c["id"],)).fetchone()["n"]
             obj = db.execute("SELECT * FROM objectives WHERE company_id = ? ORDER BY id DESC LIMIT 1", (c["id"],)).fetchone()
@@ -586,13 +613,13 @@ class Handler(BaseHTTPRequestHandler):
         chart_benef = charts.bar_chart([(r["name"], r["benef"]) for r in filiales], color="#14171c")
         all_tasks = db.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
         donut = charts.donut_chart([(s["status"], s["n"], c) for s, c in zip(all_tasks, ["#b97a0a", "#1d4ed8", "#177a4c"])])
-        months = db.execute("SELECT DISTINCT month FROM kpi_monthly ORDER BY month DESC LIMIT 3").fetchall()
-        months = sorted(m["month"] for m in months)
+        months = db.execute("SELECT DISTINCT substr(date,1,7) AS m FROM invoices ORDER BY m DESC LIMIT 3").fetchall()
+        months = sorted(m["m"] for m in months if re.match(r"^\d{4}-\d{2}$", m["m"])) or [month]
         series = []
         for m in months:
-            v = db.execute("SELECT COALESCE(SUM(ca),0) AS s FROM kpi_monthly k JOIN companies c ON c.id=k.company_id WHERE k.month=? AND c.is_mother=0", (m,)).fetchone()["s"]
+            v = db.execute("SELECT COALESCE(SUM(i.ht),0) AS s FROM invoices i JOIN companies c ON c.id=i.company_id WHERE i.type='emise' AND c.is_mother=0 AND i.date LIKE ?", (m + "-%",)).fetchone()["s"]
             series.append(v)
-        chart_line = charts.line_chart([("CA groupe", series, "#14171c")], [month_label(m) for m in months])
+        chart_line = charts.line_chart([("CA groupe (HT)", series, "#14171c")], [month_label(m) for m in months])
         db.close()
         return totals, rows, chart_benef, donut, chart_line, alerts
 
@@ -667,6 +694,328 @@ class Handler(BaseHTTPRequestHandler):
         recos = chatbot.recommendations(db, None if user["role"] == "admin" else user.get("company_id"))
         db.close()
         self.send_html(views.calendar_html(user, year, month, {"today": today, "cells": cells}, recos, prev_m, next_m))
+
+
+    def compta_scope(self, user):
+        if user["role"] == "admin":
+            return None
+        return user.get("company_id")
+
+    def render_societe_edit(self, user, query):
+        if user["role"] != "admin":
+            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+        cid = query.get("id", [""])[0]
+        db = get_db()
+        c = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
+        db.close()
+        if not c:
+            return self.send_html(views.simple_message_page("Introuvable", "Société introuvable.", user), status=404)
+        self.send_html(views.societe_edit_html(user, c))
+
+    def serve_logo(self, user, query):
+        cid = query.get("id", [""])[0]
+        db = get_db()
+        c = db.execute("SELECT logo FROM companies WHERE id = ?", (cid,)).fetchone()
+        db.close()
+        if not c or not c["logo"] or not self.in_scope(user, cid):
+            self.send_response(404)
+            self.end_headers()
+            return
+        path = os.path.join(UPLOAD_DIR, c["logo"])
+        ext = os.path.splitext(path)[1].lower()
+        if os.path.basename(path) != c["logo"] or not os.path.isfile(path):
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_file(path, MIME_BY_EXT.get(ext, "image/png"))
+
+    def update_societe(self, user, fields, files):
+        if user["role"] != "admin":
+            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+        cid = fields.get("id", [""])[0]
+        db = get_db()
+        sets = []
+        params = []
+        for key, _label, _typ in views.FICHE_FIELDS:
+            if key in fields:
+                sets.append(key + " = ?")
+                params.append(fields[key][0])
+        if sets:
+            db.execute("UPDATE companies SET " + ", ".join(sets) + " WHERE id = ?", params + [cid])
+        logo = files.get("logo")
+        if logo and logo.get("filename") and logo.get("data"):
+            ext = os.path.splitext(logo["filename"])[1].lower()
+            if ext in (".png", ".jpg", ".jpeg"):
+                stored = secrets.token_hex(16) + ext
+                with open(os.path.join(UPLOAD_DIR, stored), "wb") as fh:
+                    fh.write(logo["data"])
+                db.execute("UPDATE companies SET logo = ? WHERE id = ?", (stored, cid))
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + cid)
+
+    def render_compta(self, user, path, query):
+        scope = self.compta_scope(user)
+        societe = query.get("societe", [""])[0]
+        mois = query.get("mois", [""])[0] or month_str(0)
+        consolidate = user["role"] == "admin" and (societe == "groupe" or societe == "")
+        if scope:
+            societe = str(scope)
+            consolidate = False
+        cid = None if consolidate else (int(societe) if societe else None)
+        admin = user["role"] == "admin"
+        db = get_db()
+        companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+        title = "Vue d'ensemble"
+
+        def last_entries(limit=10):
+            if consolidate:
+                es = db.execute(
+                    "SELECT e.* FROM entries e WHERE e.company_id IN (SELECT id FROM companies WHERE is_mother = 0) AND e.invoice_id NOT IN (SELECT id FROM invoices WHERE fournisseur LIKE 'AZER ADVISERS%') ORDER BY e.date DESC, e.id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                sql = "SELECT e.* FROM entries e WHERE 1=1"
+                params = []
+                if cid:
+                    sql += " AND e.company_id = ?"
+                    params.append(cid)
+                sql += " AND e.date LIKE ? ORDER BY e.date DESC, e.id DESC LIMIT ?"
+                params.extend([mois + "-%", limit])
+                es = db.execute(sql, params).fetchall()
+            out = []
+            for e in es:
+                lines = db.execute("SELECT * FROM entry_lines WHERE entry_id = ?", (e["id"],)).fetchall()
+                out.append(dict(e, lines=[dict(l) for l in lines]))
+            return out
+
+        if path == "/compta":
+            if consolidate:
+                ca = sum(compta.ca_mois(db, c["id"], mois) for c in companies if not c["is_mother"])
+                dep = sum(compta.depenses_mois(db, c["id"], mois) for c in companies if not c["is_mother"])
+                t = compta.tva(db, None, mois, consolidate=True)
+                resultat = compta.cpc(db, None, mois, consolidate=True)["resultat"]
+                banque = sum(compta.tresorerie(db, c["id"]) for c in companies)
+            else:
+                ca = compta.ca_mois(db, cid, mois) if cid else sum(compta.ca_mois(db, c["id"], mois) for c in companies)
+                dep = compta.depenses_mois(db, cid, mois) if cid else sum(compta.depenses_mois(db, c["id"], mois) for c in companies)
+                t = compta.tva(db, cid, mois, consolidate=False)
+                resultat = compta.cpc(db, cid, mois)["resultat"]
+                banque = compta.tresorerie(db, cid) if cid else sum(compta.tresorerie(db, c["id"]) for c in companies)
+            months = db.execute("SELECT DISTINCT substr(date,1,7) AS m FROM invoices ORDER BY m DESC LIMIT 3").fetchall()
+            months = sorted(m["m"] for m in months if re.match(r"^\d{4}-\d{2}$", m["m"])) or [mois]
+
+            def series_of(fn):
+                out = []
+                for m in months:
+                    if consolidate:
+                        v = sum(fn(db, c["id"], m) for c in companies if not c["is_mother"])
+                    else:
+                        v = fn(db, cid, m) if cid else sum(fn(db, c["id"], m) for c in companies)
+                    out.append(v)
+                return out
+
+            chart_ca = charts.line_chart([("CA HT", series_of(compta.ca_mois), "#14171c")], [month_label(m) for m in months])
+            res_series = []
+            for m in months:
+                res_series.append(compta.cpc(db, cid if not consolidate else None, m, consolidate=consolidate)["resultat"])
+            chart_res = charts.line_chart([("Résultat", res_series, "#177a4c")], [month_label(m) for m in months])
+            data = {
+                "ca": ca, "depenses": dep, "resultat": resultat, "tva_due": t["due"], "banque": banque,
+                "chart_ca": chart_ca, "chart_res": chart_res, "last_entries": views.entries_table_html(last_entries(10), limit=10),
+            }
+            body = views.compta_overview_body(data)
+            if admin:
+                body += '<details class="form"><summary>⚙️ Régénérer la comptabilité depuis les factures</summary><form method="post" action="/compta/regenerer"><button class="btn btn-primary" type="submit">Régénérer</button><p class="muted">Recrée toutes les écritures auto à partir des factures (VTE/ACH/BNQ).</p></form></details>'
+        elif path == "/compta/journal":
+            title = "Journal"
+            body = '<article class="panel">' + views.entries_table_html(compta.journal(db, cid, mois)) + "</article>"
+        elif path == "/compta/grand-livre":
+            title = "Grand livre"
+            compte = query.get("compte", [""])[0]
+            accounts = db.execute("SELECT * FROM accounts ORDER BY code").fetchall()
+            sel = "".join('<option value="' + esc(a["code"]) + '"' + (" selected" if a["code"] == compte else "") + ">" + esc(a["code"]) + " — " + esc(a["name"]) + "</option>" for a in accounts)
+            rows = ""
+            if compte:
+                lines = compta.grand_livre(db, compte, cid, mois)
+                rows = "".join("<tr><td>" + esc(l["date"]) + "</td><td>" + esc(l["journal"]) + "</td><td>" + esc(l["piece"]) + "</td><td>" + esc(l["label"]) + "</td><td>" + esc(l["line_label"]) + "</td><td>" + (fmt_mad(l["debit"]) if l["debit"] else "") + "</td><td>" + (fmt_mad(l["credit"]) if l["credit"] else "") + "</td></tr>" for l in lines)
+            body = ('<form method="get" class="filters"><input type="hidden" name="societe" value="' + esc(societe) + '"><input type="hidden" name="mois" value="' + esc(mois) + '"><select name="compte">' + sel + '</select><button class="btn btn-primary btn-small" type="submit">Voir le compte</button></form>'
+                    '<article class="panel">' + ("<table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Libellé</th><th>Ligne</th><th>Débit</th><th>Crédit</th></tr></thead><tbody>" + (rows or '<tr><td colspan="7" class="muted">Choisissez un compte.</td></tr>') + "</tbody></table>") + "</article>")
+        elif path == "/compta/balance":
+            title = "Balance générale"
+            body = '<article class="panel">' + views.balance_table_html(compta.balance(db, cid, mois, consolidate)) + "</article>"
+        elif path == "/compta/tva":
+            title = "Déclaration TVA"
+            body = views.tva_html_body(compta.tva(db, cid, mois, consolidate))
+        elif path == "/compta/cpc":
+            title = "Compte de résultat (CPC simplifié)"
+            body = views.cpc_html_body(compta.cpc(db, cid, mois, consolidate))
+        elif path == "/compta/balance-agee":
+            title = "Balance âgée (clients / fournisseurs)"
+            body = views.agee_html_body(compta.balance_agee(db, cid))
+        elif path == "/compta/plan":
+            title = "Plan comptable"
+            accounts = db.execute("SELECT * FROM accounts ORDER BY code").fetchall()
+            body = views.plan_html_body(accounts)
+        elif path == "/compta/ecriture":
+            title = "Saisie d'écriture (OD)"
+            accounts = db.execute("SELECT * FROM accounts ORDER BY code").fetchall()
+            body = views.ecriture_form_html(user, companies, societe, accounts)
+        elif path == "/compta/import":
+            title = "Importer un fichier Sage"
+            try:
+                files = sorted(os.listdir(IMPORT_DIR))
+            except OSError:
+                files = []
+            batches = db.execute("SELECT * FROM import_batches ORDER BY id DESC").fetchall()
+            body = views.import_list_html(user, files, batches, companies)
+        elif path == "/compta/import/apercu":
+            title = "Aperçu de l'import"
+            bid = query.get("batch", [""])[0]
+            batch = db.execute("SELECT * FROM import_batches WHERE id = ?", (bid,)).fetchone()
+            if not batch or (scope and batch["company_id"] != scope):
+                db.close()
+                return self.send_html(views.simple_message_page("Introuvable", "Lot introuvable.", user), status=404)
+            lines = db.execute("SELECT * FROM import_lines WHERE batch_id = ? ORDER BY line_no", (bid,)).fetchall()
+            entries, errors = compta.group_pieces(compta.import_lines_to_records(lines))
+            batch = dict(batch)
+            body = views.import_preview_html(user, batch, entries, errors)
+        else:
+            db.close()
+            return self.send_html(views.simple_message_page("Introuvable", "Cette page n'existe pas.", user), status=404)
+        db.close()
+        tabs = {"/compta": "Vue d'ensemble", "/compta/journal": "Journal", "/compta/grand-livre": "Grand livre", "/compta/balance": "Balance", "/compta/tva": "TVA", "/compta/cpc": "CPC", "/compta/balance-agee": "Balance âgée", "/compta/plan": "Plan comptable", "/compta/ecriture": "Écriture OD", "/compta/import": "Importer Sage", "/compta/import/apercu": "Importer Sage"}
+        self.send_html(views.compta_page(user, title, tabs.get(path, title), societe if not consolidate else "groupe", mois, path, companies, body, admin))
+
+    def post_ecriture(self, user, fields):
+        societe = fields.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez saisir que pour votre société.", user), status=403)
+        comptes = fields.get("compte", [])
+        debits = fields.get("debit", [])
+        credits = fields.get("credit", [])
+        libelles = fields.get("libelle_ligne", [])
+        lines = []
+        for i, code in enumerate(comptes):
+            d = to_float(debits[i]) if i < len(debits) else 0
+            c = to_float(credits[i]) if i < len(credits) else 0
+            lbl = libelles[i] if i < len(libelles) else ""
+            if d or c:
+                lines.append((code, d, c, lbl))
+        try:
+            db = get_db()
+            compta.post_entry(
+                db,
+                societe,
+                fields.get("date", [""])[0],
+                fields.get("journal", ["OD"])[0] or "OD",
+                fields.get("piece", [""])[0],
+                fields.get("label", [""])[0],
+                lines,
+                source="manuel",
+            )
+            db.commit()
+            db.close()
+        except ValueError as e:
+            db.close()
+            db2 = get_db()
+            companies = db2.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+            accounts = db2.execute("SELECT * FROM accounts ORDER BY code").fetchall()
+            db2.close()
+            return self.send_html(views.compta_page(user, "Saisie d'écriture (OD)", "Écriture OD", societe, month_str(0), "/compta/ecriture", companies, views.ecriture_form_html(user, companies, societe, accounts, str(e)), user["role"] == "admin"), status=400)
+        self.redirect("/compta/journal?societe=" + societe)
+
+    def add_account(self, user, fields):
+        if user["role"] != "admin":
+            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+        db = get_db()
+        db.execute(
+            "INSERT OR REPLACE INTO accounts (code, name, classe, type) VALUES (?, ?, ?, ?)",
+            (fields.get("code", [""])[0].strip(), fields.get("name", [""])[0].strip(), fields.get("classe", [""])[0].strip(), fields.get("type", ["autre"])[0]),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/compta/plan")
+
+    def import_sage(self, user, fields, files):
+        societe = fields.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Import réservé à votre société.", user), status=403)
+        existing = fields.get("existing", [""])[0]
+        if existing:
+            fname = os.path.basename(existing)
+            path = os.path.join(IMPORT_DIR, fname)
+            if not os.path.isfile(path):
+                return self.redirect("/compta/import")
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        else:
+            finfo = files.get("file")
+            if not finfo or not finfo.get("filename"):
+                return self.redirect("/compta/import")
+            fname = os.path.basename(finfo["filename"])
+            raw = finfo["data"]
+        text = raw.decode("utf-8", "replace") if raw[:4] != b"%PDF" else ""
+        if not text.strip():
+            text = raw.decode("latin-1", "replace")
+        fmt, parsed, errors = compta.parse_mae(text)
+        entries, perrors = compta.group_pieces(parsed)
+        all_errors = errors + perrors
+        db = get_db()
+        cur = db.execute(
+            "INSERT INTO import_batches (company_id, filename, fmt, nb_lignes, nb_pieces, erreurs, statut, created_at) VALUES (?, ?, ?, ?, ?, ?, 'en attente', ?)",
+            (societe, fname, fmt, len(parsed), len(entries), " | ".join(all_errors[:20]), day_offset(0)),
+        )
+        bid = cur.lastrowid
+        for r in parsed:
+            db.execute(
+                "INSERT INTO import_lines (batch_id, line_no, journal, piece, compte, libelle, montant, sens, date, echeance, societe, erreur) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (bid, r["line_no"], r["journal"], r["piece"], r["compte"], r["libelle"], r["montant"], r["sens"], r["date"], r["echeance"], r["societe"], ""),
+            )
+        db.commit()
+        db.close()
+        self.redirect("/compta/import/apercu?batch=" + str(bid))
+
+    def validate_import(self, user, fields):
+        bid = fields.get("batch", [""])[0]
+        db = get_db()
+        batch = db.execute("SELECT * FROM import_batches WHERE id = ?", (bid,)).fetchone()
+        if not batch or not self.can_edit_company(user, batch["company_id"]):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Lot invalide.", user), status=403)
+        lines = db.execute("SELECT * FROM import_lines WHERE batch_id = ? ORDER BY line_no", (bid,)).fetchall()
+        entries, errors = compta.group_pieces(compta.import_lines_to_records(lines))
+        errs = list(errors)
+        for e in entries:
+            if not e["équilibrée"]:
+                continue
+            try:
+                compta.post_entry(
+                    db,
+                    batch["company_id"],
+                    e["date"],
+                    e["journal"],
+                    e["piece"],
+                    e["label"],
+                    [(l["compte"], l["debit"], l["credit"], l["libelle"]) for l in e["lines"]],
+                    source="import",
+                    batch_id=batch["id"],
+                )
+            except ValueError as ve:
+                errs.append(str(ve))
+        db.execute("UPDATE import_batches SET statut = 'importé', erreurs = ? WHERE id = ?", (" | ".join(errs[:20]), bid))
+        db.commit()
+        db.close()
+        self.redirect("/compta/journal?societe=" + str(batch["company_id"]))
+
+    def regenerer(self, user):
+        if user["role"] != "admin":
+            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
+        db = get_db()
+        compta.rebuild_from_invoices(db)
+        db.commit()
+        db.close()
+        self.redirect("/compta")
 
 
 def main():
