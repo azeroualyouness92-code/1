@@ -38,6 +38,16 @@ python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia
 - **Assistant IA (chat)** : `/chat` — assistant intégré hors-ligne basé sur tes données (tâches du jour, retards, objectifs, factures, résumé, société X). Point d'extension prévu pour brancher un LLM via clé API.
 - **Droits** : admin = tout ; responsable = sa société en édition ; employé = lecture seule de sa société.
 
+## v4 — Plateforme par société : missions, planning Gantt, dossier juridique
+
+Chaque société a sa **plateforme dédiée** sur `/societe?id=…` avec trois nouveaux onglets :
+
+- **Missions** : ajouter des missions (titre, client, description, dates début/fin, budget MAD, statut : préparation / en cours / en pause / terminée), changer le statut en un clic, supprimer. L'avancement (%) est calculé depuis les tâches liées. Les tâches peuvent être rattachées à une mission (sélecteur « Mission » dans le formulaire de tâche).
+- **Planning** : **diagramme de Gantt** façon Monday/Asana/TeamGantt, généré en SVG : une barre par mission (couleur selon le statut, remplissage = avancement), un losange par tâche à son échéance (vert/bleu/ambre selon le statut), ligne rouge « aujourd'hui », navigation mois précédent/suivant (`?mois=AAAA-MM`).
+- **Juridique** : **dossier juridique dédié** par société — upload de documents (PDF, images, Office…) catégorisés (Statuts, RC/ICE/TP, Contrat, Acte notarié, Contentieux, Social, Fiscal, Autre), téléchargement et suppression. Les documents juridiques restent aussi visibles dans l'espace documentaire global.
+- L'assistant IA répond aussi aux questions sur les missions (« missions en cours ? »).
+- Migration auto v3→v4 (nouvelles colonnes `tasks.mission_id`, `documents.categorie`, table `missions`) + données de démo (missions, tâches liées, documents juridiques) injectées à la migration.
+
 ## v3 — Fiche société & Comptabilité groupe
 
 - **Fiche société complète** (`/societe?id=…` onglet « Fiche », éditable par l'admin via `/societe/editer`) : forme juridique, capital, RC, ICE, NIF, CNSS, patente, date de création, adresse, ville, région, téléphone, email, site web, banque, agence, RIB, statut, couleur de marque, description, objectif CA + **logo optionnel uploadé dans l'app** (affiché sur la fiche et le tableau de bord). Bouton **Imprimer / PDF** (impression navigateur).
@@ -48,10 +58,10 @@ python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia
 ## Structure
 
 - `app.py` — serveur HTTP, routes, droits, upload/download, compta, import Sage
-- `db.py` — schéma SQLite **v3** (migration auto v2→v3) + données de démo (mère + 14 filiales, clients, objectifs, tâches, factures, KPI 3 mois, documents)
+- `db.py` — schéma SQLite **v4** (migrations auto) + données de démo (mère + 14 filiales, clients, objectifs, missions + tâches, factures, KPI 3 mois, documents juridiques, compta)
 - `compta.py` — plan comptable, écritures (validation équilibre), rapports (journal, grand livre, balance, TVA, CPC, balance âgée, consolidé), parser `.mae`
 - `views.py` — pages HTML + thème (Pico en base, thème perso par-dessus) + fiches compta
-- `charts.py` — graphiques SVG (barres, donut, courbe, progression)
+- `charts.py` — graphiques SVG (barres, donut, courbe, progression, **Gantt**)
 - `ocr.py` — extraction texte facture + parsing + génération du PDF de démo
 - `chatbot.py` — assistant rule-based
 - `test_app.py` — tests (`python3 -m pytest test_app.py` ou exécution manuelle)

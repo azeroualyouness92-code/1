@@ -55,6 +55,19 @@ def answer(message, db, user):
     if any(w in msg for w in ("recommand", "quoi faire", "prioritaire", "suggestion")):
         return "Voici mes recommandations :\n" + "\n".join(recommendations(db, company_id))
 
+    if "mission" in msg or "planning" in msg or "gantt" in msg or "projet" in msg:
+        rows = db.execute(
+            "SELECT m.*, c.name AS company_name, cl.name AS client_name FROM missions m JOIN companies c ON c.id = m.company_id LEFT JOIN clients cl ON cl.id = m.client_id WHERE m.statut != 'terminée'" + (" AND m.company_id = ?" if company_id else ""),
+            (company_id,) if company_id else (),
+        ).fetchall()
+        if not rows:
+            return "Aucune mission en cours. Ajoutez-en une dans l'onglet « Missions » de la page société, puis retrouvez-la dans le planning (Gantt)."
+        out = ["Missions en cours :"]
+        for m in rows:
+            out.append("• « %s » — %s (client : %s) · %s → %s · statut : %s · budget %s MAD" % (m["title"], m["company_name"], m["client_name"] or "—", m["date_debut"] or "?", m["date_fin"] or "?", m["statut"], "{:,.0f}".format(m["budget"]).replace(",", " ")))
+        out.append("Planning détaillé (Gantt) : onglet « Planning » de la page de chaque société.")
+        return "\n".join(out)
+
     if "retard" in msg or "urgente" in msg or "en retard" in msg:
         rows = db.execute(
             "SELECT t.*, c.name AS company_name FROM tasks t JOIN companies c ON c.id = t.company_id WHERE t.status != 'Terminé' AND t.due_date < ?" + (" AND t.company_id = ?" if company_id else ""),

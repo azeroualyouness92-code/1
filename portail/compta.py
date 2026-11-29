@@ -230,8 +230,22 @@ def balance_agee(db, company_id=None):
         else:
             bucket = "> 60 jours"
         who = i["company_name"] if i["type"] == "emise" else i["fournisseur"]
-        rows.append({"type": i["type"], "qui": who, "numero": i["numero"], "ttc": i["ttc"], "echeance": ech, "bucket": bucket, "statut": i["statut"]})
+        rows.append({"type": i["type"], "qui": who, "numero": i["numero"], "ttc": i["ttc"], "echeance": ech, "bucket": bucket, "statut": i["statut"], "company_id": i["company_id"], "document_id": i["document_id"]})
     return rows
+
+
+def invoices_detail(db, company_id, month, type_, consolidate=False):
+    sql = "SELECT i.*, c.name AS company_name FROM invoices i JOIN companies c ON c.id = i.company_id WHERE i.type = ? AND i.date LIKE ?"
+    params = [type_, month + "-%"]
+    if consolidate:
+        sql += " AND c.is_mother = 0"
+    elif company_id:
+        sql += " AND i.company_id = ?"
+        params.append(company_id)
+    sql += " ORDER BY i.date, i.id"
+    rows = db.execute(sql, params).fetchall()
+    total = round(sum(float(r["ht"] or 0) for r in rows), 2)
+    return rows, total
 
 
 MONTHS_RE = re.compile(r"(\d{4})-(\d{2})")

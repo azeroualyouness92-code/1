@@ -102,6 +102,20 @@ def to_float(value):
         return 0.0
 
 
+def entry_src_link(db, e):
+    if e.get("invoice_id"):
+        inv = db.execute("SELECT numero, company_id, document_id FROM invoices WHERE id = ?", (e["invoice_id"],)).fetchone()
+        if inv:
+            h = '<a href="/societe?id=' + str(inv["company_id"]) + '#factures">facture ' + esc(inv["numero"]) + "</a>"
+            if inv["document_id"]:
+                h += ' <a class="btn btn-small" href="/document?id=' + str(inv["document_id"]) + '">doc</a>'
+            return h
+        return "facture #" + str(e["invoice_id"])
+    if e.get("batch_id"):
+        return '<a href="/compta/import/apercu?batch=' + str(e["batch_id"]) + '">lot import #' + str(e["batch_id"]) + "</a>"
+    return "saisie manuelle"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -283,6 +297,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.create_kpi(user, fields)
         if path == "/tache/nouvelle":
             return self.create_task(user, fields)
+        if path == "/mission/nouvelle":
+            return self.create_mission(user, fields)
+        if path == "/mission/statut":
+            return self.update_mission_statut(user, fields)
+        if path == "/mission/supprimer":
+            return self.delete_mission(user, fields)
+        if path == "/juridique/upload":
+            return self.upload_juridique(user, fields, files)
         if path == "/objectif/nouveau":
             return self.create_objective(user, fields)
         if path == "/client/nouveau":
@@ -391,11 +413,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
         db = get_db()
         db.execute(
-            "INSERT INTO tasks (company_id, employee_id, objective_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tasks (company_id, employee_id, objective_id, mission_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 societe,
                 body.get("employe", [""])[0] or db.execute("SELECT id FROM employees WHERE company_id = ? LIMIT 1", (societe,)).fetchone()["id"],
                 body.get("objectif", [""])[0] or None,
+                body.get("mission", [""])[0] or None,
                 body.get("title", [""])[0].strip(),
                 body.get("description", [""])[0].strip(),
                 body.get("statut", ["À faire"])[0],
@@ -509,22 +532,104 @@ class Handler(BaseHTTPRequestHandler):
         db.close()
         self.redirect("/documents")
 
+    def create_mission(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        db = get_db()
+        db.execute(
+            "INSERT INTO missions (company_id, client_id, title, description, date_debut, date_fin, budget, statut, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                societe,
+                body.get("client", [""])[0] or None,
+                body.get("title", [""])[0].strip(),
+                body.get("description", [""])[0].strip(),
+                body.get("date_debut", [""])[0] or None,
+                body.get("date_fin", [""])[0] or None,
+                to_float(body.get("budget", ["0"])[0]),
+                body.get("statut", ["préparation"])[0],
+                day_offset(0),
+            ),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#missions")
+
+    def update_mission_statut(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        mid = body.get("id", [""])[0]
+        statut = body.get("statut", [""])[0]
+        db = get_db()
+        row = db.execute("SELECT company_id FROM missions WHERE id = ?", (mid,)).fetchone()
+        if not row or str(row["company_id"]) != str(societe):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Mission introuvable.", user), status=403)
+        db.execute("UPDATE missions SET statut = ? WHERE id = ?", (statut, mid))
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#missions")
+
+    def delete_mission(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        mid = body.get("id", [""])[0]
+        db = get_db()
+        row = db.execute("SELECT company_id FROM missions WHERE id = ?", (mid,)).fetchone()
+        if not row or str(row["company_id"]) != str(societe):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Mission introuvable.", user), status=403)
+        db.execute("UPDATE tasks SET mission_id = NULL WHERE mission_id = ?", (mid,))
+        db.execute("DELETE FROM missions WHERE id = ?", (mid,))
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#missions")
+
+    def upload_juridique(self, user, fields, files):
+        finfo = files.get("file")
+        societe = fields.get("societe", [""])[0]
+        if not finfo:
+            return self.redirect("/societe?id=" + societe + "#juridique")
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Dossier juridique réservé à votre société.", user), status=403)
+        stored, mime, err = save_upload(finfo)
+        if err:
+            return self.send_html(views.simple_message_page("Upload impossible", err, user), status=400)
+        name = fields.get("name", [""])[0].strip() or os.path.basename(finfo["filename"])
+        categorie = "juridique — " + (fields.get("categorie", ["Autre"])[0] or "Autre")
+        db = get_db()
+        db.execute(
+            "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at, categorie) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (societe, name, stored, mime, len(finfo["data"]), user["username"], day_offset(0), categorie),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#juridique")
+
     def delete_document(self, user, fields):
-        if user["role"] != "admin":
-            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
         did = fields.get("id", [""])[0]
+        retour = fields.get("retour", ["/documents"])[0]
+        if not retour.startswith("/"):
+            retour = "/documents"
         db = get_db()
         row = db.execute("SELECT * FROM documents WHERE id = ?", (did,)).fetchone()
-        if row:
-            try:
-                os.remove(os.path.join(UPLOAD_DIR, row["stored_name"]))
-            except OSError:
-                pass
-            db.execute("DELETE FROM documents WHERE id = ?", (did,))
-            db.execute("UPDATE invoices SET document_id = NULL WHERE document_id = ?", (did,))
-            db.commit()
+        if not row:
+            db.close()
+            return self.redirect(retour)
+        if user["role"] != "admin" and not self.can_edit_company(user, str(row["company_id"] or "")):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez supprimer que les documents de votre société.", user), status=403)
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, row["stored_name"]))
+        except OSError:
+            pass
+        db.execute("DELETE FROM documents WHERE id = ?", (did,))
+        db.execute("UPDATE invoices SET document_id = NULL WHERE document_id = ?", (did,))
+        db.commit()
         db.close()
-        self.redirect("/documents")
+        self.redirect(retour)
 
     def download_document(self, user, query):
         did = query.get("id", [""])[0]
@@ -645,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
         employees = db.execute("SELECT e.*, u.username FROM employees e LEFT JOIN users u ON u.id = e.user_id WHERE e.company_id = ? ORDER BY e.name", (cid,)).fetchall()
         clients = db.execute("SELECT * FROM clients WHERE company_id = ? ORDER BY name", (cid,)).fetchall()
         tasks = db.execute(
-            "SELECT t.*, e.name AS employee_name, o.label AS obj_label FROM tasks t JOIN employees e ON e.id = t.employee_id LEFT JOIN objectives o ON o.id = t.objective_id WHERE t.company_id = ? ORDER BY t.due_date, t.id",
+            "SELECT t.*, e.name AS employee_name, o.label AS obj_label, m.title AS mission_label FROM tasks t JOIN employees e ON e.id = t.employee_id LEFT JOIN objectives o ON o.id = t.objective_id LEFT JOIN missions m ON m.id = t.mission_id WHERE t.company_id = ? ORDER BY t.due_date, t.id",
             (cid,),
         ).fetchall()
         objectives = []
@@ -655,9 +760,28 @@ class Handler(BaseHTTPRequestHandler):
             objectives.append(dict(o, total=ot, done=od, pct=int(100 * od / ot) if ot else 0))
         invoices = db.execute("SELECT * FROM invoices WHERE company_id = ? ORDER BY date DESC, id DESC", (cid,)).fetchall()
         docs = db.execute("SELECT * FROM documents WHERE company_id = ? OR company_id IS NULL ORDER BY uploaded_at DESC", (cid,)).fetchall()
+        missions = []
+        for m in db.execute("SELECT m.*, cl.name AS client_name FROM missions m LEFT JOIN clients cl ON cl.id = m.client_id WHERE m.company_id = ? ORDER BY m.date_debut, m.id", (cid,)).fetchall():
+            mt = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE mission_id = ?", (m["id"],)).fetchone()["n"]
+            md = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE mission_id = ? AND status = 'Terminé'", (m["id"],)).fetchone()["n"]
+            missions.append(dict(m, total=mt, done=md, pct=int(100 * md / mt) if mt else 0))
+        juridique = db.execute("SELECT * FROM documents WHERE company_id = ? AND categorie LIKE 'juridique%' ORDER BY uploaded_at DESC, id DESC", (cid,)).fetchall()
+        plan_mois = query.get("mois", [""])[0]
+        if not re.match(r"^\d{4}-\d{2}$", plan_mois):
+            plan_mois = month_str(0)
+        y, mo = int(plan_mois[:4]), int(plan_mois[5:7])
+        ny, nm = (y - 1, 12) if mo == 1 else (y, mo - 1)
+        plan_prev = "%04d-%02d" % (ny, nm)
+        ny, nm = (y + 1, 1) if mo == 12 else (y, mo + 1)
+        plan_next = "%04d-%02d" % (ny, nm)
+        gantt_rows = []
+        for m in missions:
+            mtasks = db.execute("SELECT title, status, due_date FROM tasks WHERE mission_id = ? AND due_date LIKE ? ORDER BY due_date", (m["id"], plan_mois + "-%")).fetchall()
+            gantt_rows.append(dict(m, tasks=[dict(t) for t in mtasks]))
+        gantt = charts.gantt_chart(gantt_rows, plan_mois, day_offset(0))
         db.close()
         can_edit = self.can_edit_company(user, cid)
-        self.send_html(views.company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit))
+        self.send_html(views.company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit, missions, juridique, gantt, plan_mois, plan_prev, plan_next))
 
     def render_calendar(self, user, query):
         m = query.get("mois", [""])[0]
@@ -762,7 +886,7 @@ class Handler(BaseHTTPRequestHandler):
         if scope:
             societe = str(scope)
             consolidate = False
-        cid = None if consolidate else (int(societe) if societe else None)
+        cid = None if consolidate else (int(societe) if societe and societe.isdigit() else None)
         admin = user["role"] == "admin"
         db = get_db()
         companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
@@ -786,7 +910,9 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             for e in es:
                 lines = db.execute("SELECT * FROM entry_lines WHERE entry_id = ?", (e["id"],)).fetchall()
-                out.append(dict(e, lines=[dict(l) for l in lines]))
+                d = dict(e, lines=[dict(l) for l in lines])
+                d["src_link"] = entry_src_link(db, d)
+                out.append(d)
             return out
 
         if path == "/compta":
@@ -823,13 +949,28 @@ class Handler(BaseHTTPRequestHandler):
             data = {
                 "ca": ca, "depenses": dep, "resultat": resultat, "tva_due": t["due"], "banque": banque,
                 "chart_ca": chart_ca, "chart_res": chart_res, "last_entries": views.entries_table_html(last_entries(10), limit=10),
+                "societe": societe if not consolidate else "groupe", "mois": mois,
             }
             body = views.compta_overview_body(data)
             if admin:
                 body += '<details class="form"><summary>⚙️ Régénérer la comptabilité depuis les factures</summary><form method="post" action="/compta/regenerer"><button class="btn btn-primary" type="submit">Régénérer</button><p class="muted">Recrée toutes les écritures auto à partir des factures (VTE/ACH/BNQ).</p></form></details>'
+        elif path in ("/compta/detail-ca", "/compta/detail-depenses"):
+            is_ca = path.endswith("detail-ca")
+            type_ = "emise" if is_ca else "recue"
+            title = "Détail du CA — factures émises (HT)" if is_ca else "Détail des dépenses — factures reçues (HT)"
+            rows, total = compta.invoices_detail(db, cid, mois, type_, consolidate)
+            body = (
+                '<article class="panel"><div class="panel-head"><h2>' + title + " — " + esc(mois) + '</h2>'
+                + '<span class="muted">Total HT : <strong>' + fmt_mad(total) + " MAD</strong></span></div>"
+                + views.detail_table_html(rows, total) + "</article>"
+                + '<p class="muted">Chaque facture est sa propre source : cliquez sur le n° (ou « source ») pour ouvrir le document original. Ces factures génèrent automatiquement les écritures VTE/ACH du journal.</p>'
+            )
         elif path == "/compta/journal":
             title = "Journal"
-            body = '<article class="panel">' + views.entries_table_html(compta.journal(db, cid, mois)) + "</article>"
+            entries = compta.journal(db, cid, mois)
+            for e in entries:
+                e["src_link"] = entry_src_link(db, e)
+            body = '<article class="panel"><p class="muted">Chaque écriture indique sa source : facture (avec document), lot d\'import Sage, ou saisie manuelle.</p>' + views.entries_table_html(entries) + "</article>"
         elif path == "/compta/grand-livre":
             title = "Grand livre"
             compte = query.get("compte", [""])[0]
@@ -843,13 +984,20 @@ class Handler(BaseHTTPRequestHandler):
                     '<article class="panel">' + ("<table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Libellé</th><th>Ligne</th><th>Débit</th><th>Crédit</th></tr></thead><tbody>" + (rows or '<tr><td colspan="7" class="muted">Choisissez un compte.</td></tr>') + "</tbody></table>") + "</article>")
         elif path == "/compta/balance":
             title = "Balance générale"
-            body = '<article class="panel">' + views.balance_table_html(compta.balance(db, cid, mois, consolidate)) + "</article>"
+            body = '<article class="panel"><p class="muted">Cliquez sur un compte pour voir son grand livre.</p>' + views.balance_table_html(compta.balance(db, cid, mois, consolidate), societe if not consolidate else "groupe", mois) + "</article>"
         elif path == "/compta/tva":
             title = "Déclaration TVA"
-            body = views.tva_html_body(compta.tva(db, cid, mois, consolidate))
+            body = views.tva_html_body(compta.tva(db, cid, mois, consolidate), societe if not consolidate else "groupe", mois)
         elif path == "/compta/cpc":
             title = "Compte de résultat (CPC simplifié)"
-            body = views.cpc_html_body(compta.cpc(db, cid, mois, consolidate))
+            s = societe if not consolidate else "groupe"
+            body = views.cpc_html_body(compta.cpc(db, cid, mois, consolidate)) + (
+                '<p style="display:flex;gap:8px;flex-wrap:wrap">'
+                '<a class="btn btn-small" href="/compta/detail-ca?societe=' + s + "&mois=" + mois + '">Détail des produits (factures émises)</a>'
+                '<a class="btn btn-small" href="/compta/detail-depenses?societe=' + s + "&mois=" + mois + '">Détail des charges (factures reçues)</a>'
+                '<a class="btn btn-small" href="/compta/journal?societe=' + s + "&mois=" + mois + '">Journal du mois</a>'
+                '<a class="btn btn-small" href="/compta/balance?societe=' + s + "&mois=" + mois + '">Balance</a></p>'
+            )
         elif path == "/compta/balance-agee":
             title = "Balance âgée (clients / fournisseurs)"
             body = views.agee_html_body(compta.balance_agee(db, cid))
@@ -884,7 +1032,7 @@ class Handler(BaseHTTPRequestHandler):
             db.close()
             return self.send_html(views.simple_message_page("Introuvable", "Cette page n'existe pas.", user), status=404)
         db.close()
-        tabs = {"/compta": "Vue d'ensemble", "/compta/journal": "Journal", "/compta/grand-livre": "Grand livre", "/compta/balance": "Balance", "/compta/tva": "TVA", "/compta/cpc": "CPC", "/compta/balance-agee": "Balance âgée", "/compta/plan": "Plan comptable", "/compta/ecriture": "Écriture OD", "/compta/import": "Importer Sage", "/compta/import/apercu": "Importer Sage"}
+        tabs = {"/compta": "Vue d'ensemble", "/compta/detail-ca": "Détail CA", "/compta/detail-depenses": "Dépenses", "/compta/journal": "Journal", "/compta/grand-livre": "Grand livre", "/compta/balance": "Balance", "/compta/tva": "TVA", "/compta/cpc": "CPC", "/compta/balance-agee": "Balance âgée", "/compta/plan": "Plan comptable", "/compta/ecriture": "Écriture OD", "/compta/import": "Importer Sage", "/compta/import/apercu": "Importer Sage"}
         self.send_html(views.compta_page(user, title, tabs.get(path, title), societe if not consolidate else "groupe", mois, path, companies, body, admin))
 
     def post_ecriture(self, user, fields):

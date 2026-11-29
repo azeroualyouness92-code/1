@@ -1,5 +1,5 @@
 import html
-from db import STATUTS_TACHES, STATUTS_FACTURES
+from db import CATEGORIES_JURIDIQUES, STATUTS_FACTURES, STATUTS_MISSIONS, STATUTS_TACHES, month_label
 
 
 def esc(value):
@@ -69,6 +69,10 @@ article.panel { background: var(--surface); border: 1px solid var(--border); bor
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px; }
 .stat .num { font-size: 26px; font-weight: 750; letter-spacing: -0.02em; }
 .stat .lbl { color: var(--muted); font-size: 12px; margin-top: 3px; font-weight: 550; }
+a.stat { color: inherit; text-decoration: none; display: block; }
+a.stat:hover { border-color: var(--ink); }
+td a { color: inherit; }
+.src { font-size: 12px; white-space: nowrap; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .tabs { display: flex; gap: 14px; flex-wrap: wrap; margin: 18px 0 22px; }
@@ -250,11 +254,11 @@ def alerts_html(alerts):
 def dashboard_html(user, totals, rows, chart_benef, chart_donut, chart_line, alerts, societe_form, kpi_form):
     cards = (
         '<div class="stats">'
-        '<div class="stat"><div class="num">' + fmt_mad(totals["ca"]) + '</div><div class="lbl">CA du mois (filiales)</div></div>'
-        '<div class="stat"><div class="num">' + fmt_mad(totals["benefice"]) + '</div><div class="lbl">Bénéfice du mois</div></div>'
-        '<div class="stat"><div class="num">' + ("%.0f%%" % totals["marge"]) + '</div><div class="lbl">Marge</div></div>'
-        '<div class="stat"><div class="num">' + str(totals["tasks_done"]) + "/" + str(totals["tasks_total"]) + '</div><div class="lbl">Tâches terminées</div></div>'
-        '<div class="stat"><div class="num">' + fmt_mad(totals["creances"]) + '</div><div class="lbl">Factures émises impayées</div></div>'
+        '<a class="stat" href="/compta/detail-ca?societe=groupe"><div class="num">' + fmt_mad(totals["ca"]) + '</div><div class="lbl">CA du mois (filiales) — voir le détail</div></a>'
+        '<a class="stat" href="/compta/cpc?societe=groupe"><div class="num">' + fmt_mad(totals["benefice"]) + '</div><div class="lbl">Bénéfice du mois — voir le CPC</div></a>'
+        '<a class="stat" href="/compta/cpc?societe=groupe"><div class="num">' + ("%.0f%%" % totals["marge"]) + '</div><div class="lbl">Marge — voir le CPC</div></a>'
+        '<a class="stat" href="/calendrier"><div class="num">' + str(totals["tasks_done"]) + "/" + str(totals["tasks_total"]) + '</div><div class="lbl">Tâches terminées — voir le calendrier</div></a>'
+        '<a class="stat" href="/compta/balance-agee"><div class="num">' + fmt_mad(totals["creances"]) + '</div><div class="lbl">Factures émises impayées — balance âgée</div></a>'
         "</div>"
     )
     table_rows = []
@@ -263,12 +267,13 @@ def dashboard_html(user, totals, rows, chart_benef, chart_donut, chart_line, ale
         table_rows.append(
             "<tr>"
             '<td>' + ('<img src="/societe/logo?id=' + str(r["id"]) + '" style="max-height:26px;vertical-align:middle;margin-right:6px;border-radius:6px">' if r.get("logo") else "") + '<a href="/societe?id=' + str(r["id"]) + '"><strong>' + esc(r["name"]) + "</strong></a><br><span class=\"muted\">" + esc(r["secteur"]) + " · " + esc(r["ville"]) + "</span></td>"
-            "<td>" + fmt_mad(r["ca"]) + "</td><td>" + fmt_mad(r["dep"]) + "</td>"
-            '<td><strong>' + fmt_mad(r["benef"]) + "</strong></td>"
-            '<td>' + ("%.0f%%" % r["marge"]) + "</td>"
+            '<td><a href="/compta/detail-ca?societe=' + str(r["id"]) + '">' + fmt_mad(r["ca"]) + "</a></td>"
+            '<td><a href="/compta/detail-depenses?societe=' + str(r["id"]) + '">' + fmt_mad(r["dep"]) + "</a></td>"
+            '<td><strong><a href="/compta/cpc?societe=' + str(r["id"]) + '">' + fmt_mad(r["benef"]) + "</a></strong></td>"
+            '<td><a href="/compta/cpc?societe=' + str(r["id"]) + '">' + ("%.0f%%" % r["marge"]) + "</a></td>"
             "<td>" + fmt_mad(r["objectif_ca"]) + "</td>"
             '<td>' + ("%.0f%%" % pct) + '<div class="progress"><div style="width:' + str(min(100, int(pct))) + '%"></div></div></td>'
-            "<td>" + str(r["td"]) + "/" + str(r["tt"]) + "</td>"
+            '<td><a href="/societe?id=' + str(r["id"]) + '#taches">' + str(r["td"]) + "/" + str(r["tt"]) + "</a></td>"
             "</tr>"
         )
     body = (
@@ -329,7 +334,7 @@ def kpi_form_html(companies, error=""):
     )
 
 
-def company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit):
+def company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit, missions=(), juridique=(), gantt="", plan_mois="", plan_prev="", plan_next=""):
     chips = (
         '<div class="chips"><span class="chip">' + esc(c["secteur"]) + "</span>"
         '<span class="chip">' + esc(c["ville"]) + "</span>"
@@ -339,7 +344,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         + '<span class="chip">' + str(len(clients)) + " clients</span></div>"
     )
     tabs = ('<div class="tabs">'
-            '<a href="#fiche">Fiche</a><a href="#apercu">Vue d\'ensemble</a><a href="#objectifs">Objectifs</a><a href="#taches">Tâches</a>'
+            '<a href="#fiche">Fiche</a><a href="#apercu">Vue d\'ensemble</a><a href="#missions">Missions</a><a href="#planning">Planning</a><a href="#juridique">Juridique</a><a href="#objectifs">Objectifs</a><a href="#taches">Tâches</a>'
             '<a href="#employes">Employés</a><a href="#clients">Clients</a><a href="#factures">Factures</a><a href="#documents">Documents</a></div>')
     obj_html = []
     for o in objectives:
@@ -357,7 +362,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
             "<tr><td><strong>" + esc(t["title"]) + "</strong>" + ('<br><span class="muted">' + esc(t["description"]) + "</span>" if t["description"] else "") + "</td>"
             "<td>" + esc(t["employee_name"]) + "</td><td>" + status_badge(t["status"]) + "</td>"
             '<td>' + esc(t["due_date"] or "—") + "</td>"
-            '<td>' + esc(t["obj_label"] or "—") + "</td><td>" + esc(t["updated_at"]) + "</td></tr>"
+            '<td>' + esc(t["obj_label"] or "—") + "</td><td>" + esc(t["mission_label"] if "mission_label" in t.keys() and t["mission_label"] else "—") + "</td><td>" + esc(t["updated_at"]) + "</td></tr>"
         )
     emp_html = "".join(
         '<div class="emp"><div class="ename">' + esc(e["name"]) + "</div><div class=\"erole\">" + esc(e["role"]) + "</div>"
@@ -373,8 +378,9 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
     inv_rows = []
     for i in invoices:
         src = ' <a class="btn btn-small" href="/document?id=' + str(i["document_id"]) + '">source</a>' if i["document_id"] else ""
+        num = ('<a href="/document?id=' + str(i["document_id"]) + '"><strong>' + esc(i["numero"]) + "</strong></a>") if i["document_id"] else ("<strong>" + esc(i["numero"]) + "</strong>")
         inv_rows.append(
-            "<tr><td>" + invoice_badge(i["statut"]) + "</td><td>" + esc(i["type"]) + "</td><td><strong>" + esc(i["numero"]) + "</strong></td>"
+            "<tr><td>" + invoice_badge(i["statut"]) + "</td><td>" + esc(i["type"]) + "</td><td>" + num + "</td>"
             "<td>" + esc(i["fournisseur"]) + "</td><td>" + esc(i["prestation"]) + src + "</td>"
             "<td>" + esc(i["date"]) + "</td><td>" + esc(i["echeance"] or "—") + "</td>"
             "<td>" + fmt_mad(i["ht"]) + "</td><td>" + fmt_mad(i["tva"]) + "</td><td><strong>" + fmt_mad(i["ttc"]) + "</strong></td></tr>"
@@ -388,6 +394,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
     if can_edit:
         emp_opts = "".join('<option value="%d">%s</option>' % (e["id"], esc(e["name"])) for e in employees)
         obj_opts = '<option value="">—</option>' + "".join('<option value="%d">%s</option>' % (o["id"], esc(o["label"])) for o in objectives)
+        mis_opts = '<option value="">— aucune mission —</option>' + "".join('<option value="%d">%s</option>' % (m["id"], esc(m["title"])) for m in missions)
         st_opts = "".join('<option>%s</option>' % s for s in STATUTS_TACHES)
         inv_st = "".join('<option>%s</option>' % s for s in STATUTS_FACTURES)
         forms = (
@@ -397,6 +404,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
             '<label class="full">Description<textarea name="description" rows="2"></textarea></label>'
             '<label>Employé<select name="employe">' + emp_opts + "</select></label>"
             '<label>Objectif<select name="objectif">' + obj_opts + "</select></label>"
+            '<label>Mission<select name="mission">' + mis_opts + "</select></label>"
             '<label>Statut<select name="statut">' + st_opts + "</select></label>"
             '<label>Échéance<input name="due_date" type="date"></label>'
             '<button class="btn btn-primary" type="submit">Ajouter</button></form></details>'
@@ -431,6 +439,16 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
             '<label>Type<select name="type"><option value="recue">reçue (fournisseur)</option><option value="emise">émise</option></select></label>'
             '<button class="btn btn-primary" type="submit">Importer &amp; lire (OCR)</button>'
             '<p class="muted">Les champs sont extraits automatiquement ; la source reste visible pour vérification.</p></form></details>'
+            '<details class="form"><summary>+ Ajouter une mission</summary><form method="post" action="/mission/nouvelle" class="form-grid">'
+            '<input type="hidden" name="societe" value="' + str(c["id"]) + '">'
+            '<label class="full">Titre de la mission<input name="title" required></label>'
+            '<label class="full">Description<textarea name="description" rows="2"></textarea></label>'
+            '<label>Client<select name="client"><option value="">—</option>' + "".join('<option value="%d">%s</option>' % (cl["id"], esc(cl["name"])) for cl in clients) + "</select></label>"
+            '<label>Date de début<input name="date_debut" type="date"></label>'
+            '<label>Date de fin prévue<input name="date_fin" type="date"></label>'
+            '<label>Budget (MAD)<input name="budget" type="number" step="0.01" value="0"></label>'
+            '<label>Statut<select name="statut">' + "".join("<option>%s</option>" % s for s in STATUTS_MISSIONS) + "</select></label>"
+            '<button class="btn btn-primary" type="submit">Ajouter la mission</button></form></details>'
         )
     fiche_rows = []
     for key, label, _typ in FICHE_FIELDS:
@@ -444,6 +462,54 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         '<article class="panel" id="fiche"><div class="panel-head"><h2>Fiche société (identité légale, fiscale, bancaire, contact)</h2></div>'
         "<table><tbody>" + ("".join(fiche_rows) or '<tr><td class="muted">Fiche vide — complétez-la via « ✏️ Modifier la fiche ».</td></tr>') + "</tbody></table></article>"
     )
+    mis_rows = []
+    for m in missions:
+        st_opts = "".join('<option value="%s"%s>%s</option>' % (s, ' selected' if m["statut"] == s else "", s) for s in STATUTS_MISSIONS)
+        if can_edit:
+            statut_cell = ('<form method="post" action="/mission/statut" style="display:flex;gap:4px;align-items:center"><input type="hidden" name="id" value="' + str(m["id"]) + '"><input type="hidden" name="societe" value="' + str(c["id"]) + '"><select name="statut">' + st_opts + '</select><button class="btn btn-small" type="submit">OK</button></form>')
+            del_cell = ('<form method="post" action="/mission/supprimer" style="display:inline"><input type="hidden" name="id" value="' + str(m["id"]) + '"><input type="hidden" name="societe" value="' + str(c["id"]) + '"><button class="btn btn-small" type="submit">Supprimer</button></form>')
+        else:
+            statut_cell = status_badge(m["statut"])
+            del_cell = ""
+        mis_rows.append(
+            "<tr><td><strong>" + esc(m["title"]) + "</strong><br><span class=\"muted\">" + esc(m["description"]) + "</span></td>"
+            "<td>" + esc(m["client_name"] or "—") + "</td>"
+            "<td>" + esc(m["date_debut"] or "—") + "</td><td>" + esc(m["date_fin"] or "—") + "</td>"
+            "<td>" + fmt_mad(m["budget"]) + "</td>"
+            "<td>" + statut_cell + "</td>"
+            '<td>' + str(m["done"]) + "/" + str(m["total"]) + ' <div class="progress"><div style="width:' + str(m["pct"]) + '%"></div></div></td>'
+            "<td>" + del_cell + "</td></tr>"
+        )
+    missions_html = (
+        '<article class="panel" id="missions"><div class="panel-head"><h2>Missions (projets en cours)</h2><a class="btn btn-small" href="#planning">Voir le planning</a></div>'
+        "<table><thead><tr><th>Mission</th><th>Client</th><th>Début</th><th>Fin</th><th>Budget</th><th>Statut</th><th>Avancement</th><th></th></tr></thead><tbody>"
+        + ("".join(mis_rows) or '<tr><td colspan="8" class="muted">Aucune mission — ajoutez-en une ci-dessous.</td></tr>') + "</tbody></table></article>"
+    )
+    planning_html = (
+        '<article class="panel" id="planning"><div class="panel-head"><h2>Planning — ' + esc(month_label(plan_mois)) + '</h2>'
+        '<div style="display:flex;gap:8px">'
+        + '<a class="btn btn-small" href="/societe?id=' + str(c["id"]) + "&mois=" + esc(plan_prev) + '#planning">‹ ' + esc(month_label(plan_prev)) + "</a>"
+        + '<a class="btn btn-small" href="/societe?id=' + str(c["id"]) + "&mois=" + esc(plan_next) + '#planning">' + esc(month_label(plan_next)) + " ›</a></div></div>"
+        + gantt
+        + '<p class="muted">Barres = missions (couleur selon le statut, remplissage = avancement des tâches) · losanges = tâches à leur échéance (vert = terminée, bleu = en cours, ambre = à faire) · ligne rouge pointillée = aujourd\'hui.</p></article>'
+    )
+    jur_rows = []
+    for d in juridique:
+        cat = esc(d["categorie"].replace("juridique — ", "")) if d["categorie"] else ""
+        del_btn = (' <form method="post" action="/document/supprimer" style="display:inline"><input type="hidden" name="id" value="' + str(d["id"]) + '"><input type="hidden" name="retour" value="/societe?id=' + str(c["id"]) + '#juridique"><button class="btn btn-small" type="submit">Supprimer</button></form>') if can_edit else ""
+        jur_rows.append("<tr><td><strong>" + esc(d["name"]) + "</strong></td><td><span class=\"chip\">" + cat + "</span></td><td>" + fmt_size(d["size"]) + "</td><td>" + esc(d["uploaded_by"]) + "</td><td>" + esc(d["uploaded_at"]) + '</td><td><a class="btn btn-small" href="/document?id=' + str(d["id"]) + '">Télécharger</a>' + del_btn + "</td></tr>")
+    cat_opts = "".join("<option>" + esc(x) + "</option>" for x in CATEGORIES_JURIDIQUES)
+    jur_upload = ('<details class="form"><summary>📁 Ajouter un document juridique</summary><form method="post" action="/juridique/upload" enctype="multipart/form-data">'
+        '<input type="hidden" name="societe" value="' + str(c["id"]) + '">'
+        '<label class="full">Fichier (PDF, image, Office, txt…)<input type="file" name="file" required></label>'
+        '<label>Catégorie<select name="categorie">' + cat_opts + "</select></label>"
+        '<label>Nom affiché<input name="name"></label>'
+        '<button class="btn btn-primary" type="submit">Ajouter au dossier juridique</button></form></details>') if can_edit else ""
+    juridique_html = (
+        '<article class="panel" id="juridique"><div class="panel-head"><h2>Dossier juridique</h2><a class="btn btn-small" href="/documents?societe=' + str(c["id"]) + '">Tous les documents</a></div>'
+        "<table><thead><tr><th>Document</th><th>Catégorie</th><th>Taille</th><th>Par</th><th>Date</th><th></th></tr></thead><tbody>"
+        + ("".join(jur_rows) or '<tr><td colspan="6" class="muted">Aucun document juridique pour l\'instant.</td></tr>') + "</tbody></table>" + jur_upload + "</article>"
+    )
     body = (
         '<main class="wrap">'
         '<section class="hero" style="padding:40px 0 8px">'
@@ -455,10 +521,11 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         "<h1>" + esc(c["name"]) + "</h1>" + chips + tabs + "</section>"
         + fiche_html
         + '<article class="panel" id="apercu"><div class="panel-head"><h2>Vue d\'ensemble — CA sur 3 mois (MAD)</h2></div>' + chart_line + "</article>"
-        '<article class="panel" id="objectifs"><div class="panel-head"><h2>Objectifs &amp; avancement</h2></div>' + "".join(obj_html) + "</article>"
+        + missions_html + planning_html + juridique_html
+        + '<article class="panel" id="objectifs"><div class="panel-head"><h2>Objectifs &amp; avancement</h2></div>' + "".join(obj_html) + "</article>"
         '<article class="panel" id="taches"><div class="panel-head"><h2>Tâches</h2><a class="btn btn-small" href="/calendrier">Calendrier</a></div>'
-        "<table><thead><tr><th>Tâche</th><th>Employé</th><th>Statut</th><th>Échéance</th><th>Objectif</th><th>MàJ</th></tr></thead><tbody>"
-        + ("".join(task_rows) or '<tr><td colspan="6" class="muted">Aucune tâche.</td></tr>') + "</tbody></table></article>"
+        "<table><thead><tr><th>Tâche</th><th>Employé</th><th>Statut</th><th>Échéance</th><th>Objectif</th><th>Mission</th><th>MàJ</th></tr></thead><tbody>"
+        + ("".join(task_rows) or '<tr><td colspan="7" class="muted">Aucune tâche.</td></tr>') + "</tbody></table></article>"
         '<article class="panel" id="employes"><div class="panel-head"><h2>Employés</h2></div><div class="emp-grid">' + emp_html + "</div></article>"
         '<article class="panel" id="clients"><div class="panel-head"><h2>Clients</h2></div>'
         "<table><thead><tr><th>Client</th><th>Contact</th><th>Email</th><th>Téléphone</th></tr></thead><tbody>" + cli_rows + "</tbody></table></article>"
@@ -594,7 +661,7 @@ def chat_html(user):
         '<p class="sub">Posez vos questions : tâches du jour, retards, objectifs, factures en attente, recommandations…</p></section>'
         '<article class="panel"><div class="chat-box" id="chatbox"></div>'
         '<div class="chat-input"><input id="chatmsg" placeholder="ex : recommande-moi quoi faire aujourd\'hui">'
-        '<button class="btn btn-primary" onclick="sendChat()">Envoyer</button></div></article>'
+        '<button class="btn btn-primary" type="button" onclick="sendChat()">Envoyer</button></div></article>'
         "</main>"
         "<script>"
         "async function sendChat(){var i=document.getElementById('chatmsg');var m=i.value.trim();if(!m)return;"
@@ -704,7 +771,7 @@ def compta_tabs(active, societe, mois):
         parts.append("mois=" + mois)
     if parts:
         qs = "?" + "&".join(parts)
-    items = [("Vue d'ensemble", "/compta"), ("Journal", "/compta/journal"), ("Grand livre", "/compta/grand-livre"), ("Balance", "/compta/balance"), ("TVA", "/compta/tva"), ("CPC", "/compta/cpc"), ("Balance âgée", "/compta/balance-agee"), ("Plan comptable", "/compta/plan"), ("Écriture OD", "/compta/ecriture"), ("Importer Sage", "/compta/import")]
+    items = [("Vue d'ensemble", "/compta"), ("Détail CA", "/compta/detail-ca"), ("Dépenses", "/compta/detail-depenses"), ("Journal", "/compta/journal"), ("Grand livre", "/compta/grand-livre"), ("Balance", "/compta/balance"), ("TVA", "/compta/tva"), ("CPC", "/compta/cpc"), ("Balance âgée", "/compta/balance-agee"), ("Plan comptable", "/compta/plan"), ("Écriture OD", "/compta/ecriture"), ("Importer Sage", "/compta/import")]
     return '<div class="compta-nav">' + "".join('<a class="' + ("on" if name == active else "") + '" href="' + href + qs + '">' + name + "</a>" for name, href in items) + "</div>"
 
 
@@ -733,13 +800,15 @@ def compta_page(user, title, active, societe, mois, action, companies, body, adm
 
 
 def compta_overview_body(data):
+    s = str(data.get("societe", "groupe"))
+    m = data.get("mois", "")
     cards = (
         '<div class="stats" style="grid-template-columns:repeat(5,1fr)">'
-        '<div class="stat"><div class="num">' + fmt_mad(data["ca"]) + '</div><div class="lbl">CA du mois (factures émises HT)</div></div>'
-        '<div class="stat"><div class="num">' + fmt_mad(data["depenses"]) + '</div><div class="lbl">Dépenses (factures reçues HT)</div></div>'
-        '<div class="stat"><div class="num">' + fmt_mad(data["resultat"]) + '</div><div class="lbl">Résultat (CPC)</div></div>'
-        '<div class="stat"><div class="num">' + fmt_mad(data["tva_due"]) + '</div><div class="lbl">TVA due (collectée − récup.)</div></div>'
-        '<div class="stat"><div class="num">' + fmt_mad(data["banque"]) + '</div><div class="lbl">Trésorerie (compte 5121)</div></div>'
+        '<a class="stat" href="/compta/detail-ca?societe=' + s + "&mois=" + esc(m) + '"><div class="num">' + fmt_mad(data["ca"]) + '</div><div class="lbl">CA du mois (HT) — détail des factures</div></a>'
+        '<a class="stat" href="/compta/detail-depenses?societe=' + s + "&mois=" + esc(m) + '"><div class="num">' + fmt_mad(data["depenses"]) + '</div><div class="lbl">Dépenses (HT) — détail des factures</div></a>'
+        '<a class="stat" href="/compta/cpc?societe=' + s + "&mois=" + esc(m) + '"><div class="num">' + fmt_mad(data["resultat"]) + '</div><div class="lbl">Résultat (CPC) — voir le détail</div></a>'
+        '<a class="stat" href="/compta/tva?societe=' + s + "&mois=" + esc(m) + '"><div class="num">' + fmt_mad(data["tva_due"]) + '</div><div class="lbl">TVA due — déclaration</div></a>'
+        '<a class="stat" href="/compta/grand-livre?societe=' + s + '&compte=5121"><div class="num">' + fmt_mad(data["banque"]) + '</div><div class="lbl">Trésorerie (5121) — grand livre</div></a>'
         "</div>"
     )
     return (
@@ -756,6 +825,7 @@ def compta_overview_body(data):
 def entries_table_html(entries, limit=0):
     rows = []
     for e in (entries[:limit] if limit else entries):
+        src = e.get("src_link") or esc(str(e.get("source", "")))
         for i, l in enumerate(e["lines"]):
             rows.append(
                 "<tr>"
@@ -763,25 +833,33 @@ def entries_table_html(entries, limit=0):
                 + ('<td rowspan="' + str(len(e["lines"])) + '">' + esc(e["journal"]) + "</td>" if i == 0 else "")
                 + ('<td rowspan="' + str(len(e["lines"])) + '">' + esc(e["piece"]) + "</td>" if i == 0 else "")
                 + ('<td rowspan="' + str(len(e["lines"])) + '">' + esc(e["label"]) + "</td>" if i == 0 else "")
+                + ('<td rowspan="' + str(len(e["lines"])) + '" class="src">' + src + "</td>" if i == 0 else "")
                 + "<td>" + esc(l["account_code"]) + "</td><td>" + esc(l["label"]) + "</td>"
                 + "<td>" + (fmt_mad(l["debit"]) if l["debit"] else "") + "</td><td>" + (fmt_mad(l["credit"]) if l["credit"] else "") + "</td></tr>"
             )
     if not rows:
-        rows = ['<tr><td colspan="8" class="muted">Aucune écriture.</td></tr>']
-    return ("<table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Libellé</th><th>Compte</th><th>Ligne</th><th>Débit</th><th>Crédit</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+        rows = ['<tr><td colspan="9" class="muted">Aucune écriture.</td></tr>']
+    return ("<table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Libellé</th><th>Source</th><th>Compte</th><th>Ligne</th><th>Débit</th><th>Crédit</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
 
 
-def balance_table_html(rows):
+def balance_table_html(rows, societe="", mois=""):
+    qs = ""
+    parts = []
+    if societe:
+        parts.append("societe=" + str(societe))
+    if mois:
+        parts.append("mois=" + mois)
+    qs = ("?" + "&".join(parts) + "&") if parts else "?"
     body_rows = []
     for r in rows:
         solde_cls = "solde-pos" if r["solde"] >= 0 else "solde-neg"
         body_rows.append(
-            "<tr><td><strong>" + esc(r["code"]) + "</strong></td><td>" + esc(r["name"]) + "</td><td>" + esc(r["classe"]) + "</td>"
+            '<tr><td><a href="/compta/grand-livre' + qs + "compte=" + esc(r["code"]) + '"><strong>' + esc(r["code"]) + "</strong></a></td><td>" + esc(r["name"]) + "</td><td>" + esc(r["classe"]) + "</td>"
             "<td>" + fmt_mad(r["d"]) + "</td><td>" + fmt_mad(r["c"]) + '</td><td class="' + solde_cls + '">' + fmt_mad(r["solde"]) + "</td></tr>"
         )
     if not body_rows:
         body_rows = ['<tr><td colspan="6" class="muted">Aucune écriture.</td></tr>']
-    return "<table><thead><tr><th>Compte</th><th>Libellé</th><th>Classe</th><th>Débit</th><th>Crédit</th><th>Solde</th></tr></thead><tbody>" + "".join(body_rows) + "</tbody></table>"
+    return "<table><thead><tr><th>Compte (voir le grand livre)</th><th>Libellé</th><th>Classe</th><th>Débit</th><th>Crédit</th><th>Solde</th></tr></thead><tbody>" + "".join(body_rows) + "</tbody></table>"
 
 
 def cpc_html_body(cpc):
@@ -794,13 +872,22 @@ def cpc_html_body(cpc):
     )
 
 
-def tva_html_body(t):
+def tva_html_body(t, societe="", mois=""):
+    s = str(societe)
+    actions = (
+        '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">'
+        + '<a class="btn btn-small" href="/compta/detail-ca?societe=' + s + "&mois=" + esc(mois) + '">Factures émises (TVA collectée)</a>'
+        + '<a class="btn btn-small" href="/compta/detail-depenses?societe=' + s + "&mois=" + esc(mois) + '">Factures reçues (TVA récupérable)</a>'
+        + '<a class="btn btn-small" href="/compta/journal?societe=' + s + "&mois=" + esc(mois) + '">Journal du mois</a>'
+        + '<a class="btn btn-small" href="/compta/grand-livre?societe=' + s + "&mois=" + esc(mois) + '&compte=4441">Grand livre 4441</a>'
+        + '<a class="btn btn-small" href="/compta/grand-livre?societe=' + s + "&mois=" + esc(mois) + '&compte=3441">Grand livre 3441</a></div>'
+    )
     return (
         '<article class="panel"><table><tbody>'
         "<tr><td>TVA collectée (4441)</td><td>" + fmt_mad(t["collectee"]) + "</td></tr>"
         "<tr><td>TVA récupérable (3441)</td><td>" + fmt_mad(t["recuperable"]) + "</td></tr>"
         '<tr><td><strong>TVA due à l\'État</strong></td><td class="solde-pos"><strong>' + fmt_mad(t["due"]) + "</strong></td></tr>"
-        "</tbody></table><p class=\"muted\">Taux Maroc 2026 : 20 % (et 10 % réduit). Déclaration Simpl-TVA mensuelle/trimestrielle.</p></article>"
+        + "</tbody></table><p class=\"muted\">Taux Maroc 2026 : 20 % (et 10 % réduit). Déclaration Simpl-TVA mensuelle/trimestrielle.</p>" + actions + "</article>"
     )
 
 
@@ -813,7 +900,12 @@ def agee_html_body(rows):
             continue
         out.append("<h2 style=\"margin-top:16px\">" + b + " (" + str(len(sub)) + ")</h2><table><thead><tr><th>Type</th><th>Qui</th><th>N°</th><th>Statut</th><th>Échéance</th><th>TTC</th></tr></thead><tbody>")
         for r in sub:
-            out.append("<tr><td>" + esc(r["type"]) + "</td><td>" + esc(r["qui"]) + "</td><td>" + esc(r["numero"]) + "</td><td>" + invoice_badge(r["statut"]) + "</td><td>" + esc(r["echeance"] or "—") + "</td><td>" + fmt_mad(r["ttc"]) + "</td></tr>")
+            num = esc(r["numero"])
+            if r.get("company_id"):
+                num = '<a href="/societe?id=' + str(r["company_id"]) + '#factures">' + num + "</a>"
+            if r.get("document_id"):
+                num += ' <a class="btn btn-small" href="/document?id=' + str(r["document_id"]) + '">source</a>'
+            out.append("<tr><td>" + esc(r["type"]) + "</td><td>" + esc(r["qui"]) + "</td><td class=\"src\">" + num + "</td><td>" + invoice_badge(r["statut"]) + "</td><td>" + esc(r["echeance"] or "—") + "</td><td>" + fmt_mad(r["ttc"]) + "</td></tr>")
         out.append("</tbody></table>")
     if not out:
         out = ['<p class="muted">Aucune créance en attente.</p>']
@@ -861,15 +953,21 @@ def ecriture_form_html(user, companies, societe, accounts, error=""):
 def import_list_html(user, files, batches, companies, error=""):
     err = '<p class="error">' + esc(error) + "</p>" if error else ""
     rows = "".join(
-        "<tr><td>" + esc(b["filename"]) + "</td><td>" + esc(b["fmt"]) + "</td><td>" + str(b["nb_lignes"]) + "</td><td>" + str(b["nb_pieces"]) + "</td>"
+        '<tr><td><a href="/compta/import/apercu?batch=' + str(b["id"]) + '"><strong>' + esc(b["filename"]) + "</strong></a></td><td>" + esc(b["fmt"]) + "</td><td>" + str(b["nb_lignes"]) + "</td><td>" + str(b["nb_pieces"]) + "</td>"
         + '<td><span class="badge ' + ("done" if b["statut"] == "importé" else ("doing" if b["statut"] == "en attente" else "todo")) + '">' + esc(b["statut"]) + "</span></td>"
         + '<td><a class="btn btn-small" href="/compta/import/apercu?batch=' + str(b["id"]) + '">Aperçu</a></td></tr>'
         for b in batches
     ) or '<tr><td colspan="6" class="muted">Aucun import.</td></tr>'
-    files_rows = "".join("<tr><td>" + esc(f) + "</td></tr>" for f in files) or '<tr><td class="muted">Dossier imports/ vide.</td></tr>'
     c_opts = "".join('<option value="%d">%s</option>' % (c["id"], esc(c["name"])) for c in companies)
+    files_rows = "".join(
+        "<tr><td><strong>" + esc(f) + '</strong></td><td><form method="post" action="/compta/import" style="display:flex;gap:6px;align-items:center">'
+        '<input type="hidden" name="existing" value="' + esc(f) + '">'
+        '<select name="societe">' + c_opts + "</select>"
+        '<button class="btn btn-primary btn-small" type="submit">Importer ce fichier</button></form></td></tr>'
+        for f in files
+    ) or '<tr><td colspan="2" class="muted">Dossier imports/ vide — déposez un .mae ici.</td></tr>'
     return (
-        '<article class="panel"><div class="panel-head"><h2>Fichiers déposés dans portail/imports/</h2></div><table><tbody>' + files_rows + "</tbody></table>"
+        '<article class="panel"><div class="panel-head"><h2>Fichiers déposés dans portail/imports/ (un clic pour importer)</h2></div><table><thead><tr><th>Fichier</th><th>Action</th></tr></thead><tbody>' + files_rows + "</tbody></table>"
         '<p class="muted">Ou uploader directement :</p>'
         '<form method="post" action="/compta/import" enctype="multipart/form-data" class="filters">'
         '<select name="societe">' + c_opts + "</select>"
@@ -898,4 +996,23 @@ def import_preview_html(user, batch, entries, errors):
         '<input type="hidden" name="batch" value="' + str(batch["id"]) + '">'
         '<button class="btn btn-primary" type="submit">Valider et écrire au journal</button>'
         '<a class="btn" href="/compta/import">Annuler</a></form>'
+    )
+
+
+def detail_table_html(rows, total):
+    trs = []
+    for i in rows:
+        src = '<a class="btn btn-small" href="/document?id=' + str(i["document_id"]) + '">source</a>' if i["document_id"] else '<span class="muted">saisie manuelle</span>'
+        num = ('<a href="/document?id=' + str(i["document_id"]) + '"><strong>' + esc(i["numero"]) + "</strong></a>") if i["document_id"] else ("<strong>" + esc(i["numero"]) + "</strong>")
+        trs.append(
+            "<tr><td>" + esc(i["company_name"]) + "</td><td>" + invoice_badge(i["statut"]) + "</td><td class=\"src\">" + num + "</td><td>" + esc(i["fournisseur"] or "—") + "</td><td>" + esc(i["prestation"]) + src + "</td>"
+            "<td>" + esc(i["date"] or "—") + "</td><td>" + esc(i["echeance"] or "—") + "</td>"
+            "<td>" + fmt_mad(i["ht"]) + "</td><td>" + fmt_mad(i["tva"]) + "</td><td><strong>" + fmt_mad(i["ttc"]) + "</strong></td></tr>"
+        )
+    if not trs:
+        trs = ['<tr><td colspan="10" class="muted">Aucune facture ce mois-ci.</td></tr>']
+    return (
+        "<table><thead><tr><th>Société</th><th>Statut</th><th>N°</th><th>Fournisseur / Client</th><th>Prestation</th><th>Date</th><th>Échéance</th><th>HT</th><th>TVA</th><th>TTC</th></tr></thead><tbody>"
+        + "".join(trs)
+        + '</tbody><tfoot><tr><td colspan="7"><strong>Total HT</strong></td><td><strong>' + fmt_mad(total) + " MAD</strong></td><td colspan=\"2\"></td></tr></tfoot></table>"
     )
