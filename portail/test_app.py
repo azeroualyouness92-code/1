@@ -265,6 +265,63 @@ def test_norm_date_amount():
     assert compta.parse_amount("abc") == 0.0
 
 
+def test_compta_detail_and_traceability():
+    import compta
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    m = db.month_str(0)
+    rows, total = compta.invoices_detail(con, 2, m, "emise")
+    assert rows and total > 0
+    assert all(r["type"] == "emise" and r["company_name"] for r in rows)
+    rows_g, total_g = compta.invoices_detail(con, None, m, "emise", consolidate=True)
+    assert rows_g and total_g > 0
+    mother_names = {r["company_name"] for r in rows_g}
+    assert not any("ADVISERS" in n for n in mother_names), mother_names
+    agee = compta.balance_agee(con, 2)
+    assert all("company_id" in r and "document_id" in r for r in agee)
+    con.close()
+
+
+def test_views_traceability_render():
+    import compta
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    user = {"username": "admin", "role": "admin", "company_id": None}
+    m = db.month_str(0)
+    totals = {"ca": 1000, "dep": 400, "benefice": 600, "marge": 60, "tasks_done": 2, "tasks_total": 5, "creances": 500}
+    rows = [{"id": 2, "name": "AZER Digital", "secteur": "IT", "ville": "Rabat", "ca": 1000, "dep": 400, "benef": 600, "marge": 60, "objectif_ca": 2000, "obj_pct": 50, "td": 2, "tt": 5, "is_mother": 0, "logo": ""}]
+    h = views.dashboard_html(user, totals, rows, "<svg></svg>", "<svg></svg>", "<svg></svg>", [], "", "")
+    assert 'href="/compta/detail-ca?societe=groupe"' in h
+    assert 'href="/compta/detail-ca?societe=2"' in h
+    assert 'href="/compta/balance-agee"' in h
+    ent = compta.journal(con, 2, m)
+    for e in ent:
+        e["src_link"] = "lien-source"
+    h = views.entries_table_html(ent, limit=3)
+    assert "<th>Source</th>" in h and "lien-source" in h
+    h = views.balance_table_html(compta.balance(con, 2, m), "2", m)
+    assert "/compta/grand-livre?societe=2" in h and "compte=411" in h
+    h = views.tva_html_body(compta.tva(con, 2, m), "2", m)
+    assert "detail-ca" in h and "detail-depenses" in h and "grand-livre" in h
+    drows, dtotal = compta.invoices_detail(con, 2, m, "recue")
+    h = views.detail_table_html(drows, dtotal)
+    assert "Total HT" in h and "source" in h
+    h = views.agee_html_body(compta.balance_agee(con, 2))
+    assert "/societe?id=" in h
+    body = views.compta_overview_body({
+        "ca": 1, "depenses": 2, "resultat": 3, "tva_due": 4, "banque": 5,
+        "chart_ca": "<svg></svg>", "chart_res": "<svg></svg>", "last_entries": "<table></table>",
+        "societe": "groupe", "mois": m,
+    })
+    assert '<a class="stat" href="/compta/detail-ca?societe=groupe' in body
+    assert '<a class="stat" href="/compta/grand-livre?societe=groupe&compte=5121">' in body
+    con.close()
+
+
 def test_views_compta_render():
     import compta
 

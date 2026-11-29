@@ -102,6 +102,20 @@ def to_float(value):
         return 0.0
 
 
+def entry_src_link(db, e):
+    if e.get("invoice_id"):
+        inv = db.execute("SELECT numero, company_id, document_id FROM invoices WHERE id = ?", (e["invoice_id"],)).fetchone()
+        if inv:
+            h = '<a href="/societe?id=' + str(inv["company_id"]) + '#factures">facture ' + esc(inv["numero"]) + "</a>"
+            if inv["document_id"]:
+                h += ' <a class="btn btn-small" href="/document?id=' + str(inv["document_id"]) + '">doc</a>'
+            return h
+        return "facture #" + str(e["invoice_id"])
+    if e.get("batch_id"):
+        return '<a href="/compta/import/apercu?batch=' + str(e["batch_id"]) + '">lot import #' + str(e["batch_id"]) + "</a>"
+    return "saisie manuelle"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -762,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         if scope:
             societe = str(scope)
             consolidate = False
-        cid = None if consolidate else (int(societe) if societe else None)
+        cid = None if consolidate else (int(societe) if societe and societe.isdigit() else None)
         admin = user["role"] == "admin"
         db = get_db()
         companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
@@ -786,7 +800,9 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             for e in es:
                 lines = db.execute("SELECT * FROM entry_lines WHERE entry_id = ?", (e["id"],)).fetchall()
-                out.append(dict(e, lines=[dict(l) for l in lines]))
+                d = dict(e, lines=[dict(l) for l in lines])
+                d["src_link"] = entry_src_link(db, d)
+                out.append(d)
             return out
 
         if path == "/compta":
@@ -823,13 +839,28 @@ class Handler(BaseHTTPRequestHandler):
             data = {
                 "ca": ca, "depenses": dep, "resultat": resultat, "tva_due": t["due"], "banque": banque,
                 "chart_ca": chart_ca, "chart_res": chart_res, "last_entries": views.entries_table_html(last_entries(10), limit=10),
+                "societe": societe if not consolidate else "groupe", "mois": mois,
             }
             body = views.compta_overview_body(data)
             if admin:
                 body += '<details class="form"><summary>⚙️ Régénérer la comptabilité depuis les factures</summary><form method="post" action="/compta/regenerer"><button class="btn btn-primary" type="submit">Régénérer</button><p class="muted">Recrée toutes les écritures auto à partir des factures (VTE/ACH/BNQ).</p></form></details>'
+        elif path in ("/compta/detail-ca", "/compta/detail-depenses"):
+            is_ca = path.endswith("detail-ca")
+            type_ = "emise" if is_ca else "recue"
+            title = "Détail du CA — factures émises (HT)" if is_ca else "Détail des dépenses — factures reçues (HT)"
+            rows, total = compta.invoices_detail(db, cid, mois, type_, consolidate)
+            body = (
+                '<article class="panel"><div class="panel-head"><h2>' + title + " — " + esc(mois) + '</h2>'
+                + '<span class="muted">Total HT : <strong>' + fmt_mad(total) + " MAD</strong></span></div>"
+                + views.detail_table_html(rows, total) + "</article>"
+                + '<p class="muted">Chaque facture est sa propre source : cliquez sur le n° (ou « source ») pour ouvrir le document original. Ces factures génèrent automatiquement les écritures VTE/ACH du journal.</p>'
+            )
         elif path == "/compta/journal":
             title = "Journal"
-            body = '<article class="panel">' + views.entries_table_html(compta.journal(db, cid, mois)) + "</article>"
+            entries = compta.journal(db, cid, mois)
+            for e in entries:
+                e["src_link"] = entry_src_link(db, e)
+            body = '<article class="panel"><p class="muted">Chaque écriture indique sa source : facture (avec document), lot d\'import Sage, ou saisie manuelle.</p>' + views.entries_table_html(entries) + "</article>"
         elif path == "/compta/grand-livre":
             title = "Grand livre"
             compte = query.get("compte", [""])[0]
@@ -843,13 +874,20 @@ class Handler(BaseHTTPRequestHandler):
                     '<article class="panel">' + ("<table><thead><tr><th>Date</th><th>Journal</th><th>Pièce</th><th>Libellé</th><th>Ligne</th><th>Débit</th><th>Crédit</th></tr></thead><tbody>" + (rows or '<tr><td colspan="7" class="muted">Choisissez un compte.</td></tr>') + "</tbody></table>") + "</article>")
         elif path == "/compta/balance":
             title = "Balance générale"
-            body = '<article class="panel">' + views.balance_table_html(compta.balance(db, cid, mois, consolidate)) + "</article>"
+            body = '<article class="panel"><p class="muted">Cliquez sur un compte pour voir son grand livre.</p>' + views.balance_table_html(compta.balance(db, cid, mois, consolidate), societe if not consolidate else "groupe", mois) + "</article>"
         elif path == "/compta/tva":
             title = "Déclaration TVA"
-            body = views.tva_html_body(compta.tva(db, cid, mois, consolidate))
+            body = views.tva_html_body(compta.tva(db, cid, mois, consolidate), societe if not consolidate else "groupe", mois)
         elif path == "/compta/cpc":
             title = "Compte de résultat (CPC simplifié)"
-            body = views.cpc_html_body(compta.cpc(db, cid, mois, consolidate))
+            s = societe if not consolidate else "groupe"
+            body = views.cpc_html_body(compta.cpc(db, cid, mois, consolidate)) + (
+                '<p style="display:flex;gap:8px;flex-wrap:wrap">'
+                '<a class="btn btn-small" href="/compta/detail-ca?societe=' + s + "&mois=" + mois + '">Détail des produits (factures émises)</a>'
+                '<a class="btn btn-small" href="/compta/detail-depenses?societe=' + s + "&mois=" + mois + '">Détail des charges (factures reçues)</a>'
+                '<a class="btn btn-small" href="/compta/journal?societe=' + s + "&mois=" + mois + '">Journal du mois</a>'
+                '<a class="btn btn-small" href="/compta/balance?societe=' + s + "&mois=" + mois + '">Balance</a></p>'
+            )
         elif path == "/compta/balance-agee":
             title = "Balance âgée (clients / fournisseurs)"
             body = views.agee_html_body(compta.balance_agee(db, cid))
@@ -884,7 +922,7 @@ class Handler(BaseHTTPRequestHandler):
             db.close()
             return self.send_html(views.simple_message_page("Introuvable", "Cette page n'existe pas.", user), status=404)
         db.close()
-        tabs = {"/compta": "Vue d'ensemble", "/compta/journal": "Journal", "/compta/grand-livre": "Grand livre", "/compta/balance": "Balance", "/compta/tva": "TVA", "/compta/cpc": "CPC", "/compta/balance-agee": "Balance âgée", "/compta/plan": "Plan comptable", "/compta/ecriture": "Écriture OD", "/compta/import": "Importer Sage", "/compta/import/apercu": "Importer Sage"}
+        tabs = {"/compta": "Vue d'ensemble", "/compta/detail-ca": "Détail CA", "/compta/detail-depenses": "Dépenses", "/compta/journal": "Journal", "/compta/grand-livre": "Grand livre", "/compta/balance": "Balance", "/compta/tva": "TVA", "/compta/cpc": "CPC", "/compta/balance-agee": "Balance âgée", "/compta/plan": "Plan comptable", "/compta/ecriture": "Écriture OD", "/compta/import": "Importer Sage", "/compta/import/apercu": "Importer Sage"}
         self.send_html(views.compta_page(user, title, tabs.get(path, title), societe if not consolidate else "groupe", mois, path, companies, body, admin))
 
     def post_ecriture(self, user, fields):
