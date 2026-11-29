@@ -1,5 +1,6 @@
 import re
 from datetime import date
+from html import escape as _esc
 
 
 def _scope_company(db, user):
@@ -21,9 +22,9 @@ def recommendations(db, company_id=None):
     overdue = [t for t in tasks if t["due_date"] and t["due_date"] < today]
     today_tasks = [t for t in tasks if t["due_date"] == today]
     for t in overdue[:5]:
-        recos.append("⚠️ En retard : « %s » (%s — %s, échéance %s)" % (t["title"], t["company_name"], t["employee_name"], t["due_date"]))
+        recos.append({"icon": "⚠️", "text": "En retard : « %s » (%s — %s, échéance %s)" % (t["title"], t["company_name"], t["employee_name"], t["due_date"]), "href": "/societe?id=%d#taches" % t["company_id"]})
     for t in today_tasks[:5]:
-        recos.append("📅 Aujourd'hui : « %s » (%s — %s)" % (t["title"], t["company_name"], t["employee_name"]))
+        recos.append({"icon": "📅", "text": "Aujourd'hui : « %s » (%s — %s)" % (t["title"], t["company_name"], t["employee_name"]), "href": "/societe?id=%d#taches" % t["company_id"]})
     sql_o = "SELECT o.*, c.name AS company_name FROM objectives o JOIN companies c ON c.id = o.company_id"
     params_o = []
     if company_id:
@@ -34,17 +35,21 @@ def recommendations(db, company_id=None):
         done = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE objective_id = ? AND status = 'Terminé'", (o["id"],)).fetchone()["n"]
         pct = int(100 * done / total) if total else 0
         if pct < 50:
-            recos.append("🎯 Objectif en retard : « %s » (%s) — avancement %d%%" % (o["label"], o["company_name"], pct))
+            recos.append({"icon": "🎯", "text": "Objectif en retard : « %s » (%s) — avancement %d%%" % (o["label"], o["company_name"], pct), "href": "/societe?id=%d#objectifs" % o["company_id"]})
     sql_i = "SELECT i.*, c.name AS company_name FROM invoices i JOIN companies c ON c.id = i.company_id WHERE i.type = 'emise' AND i.statut IN ('impayée', 'à venir')"
     params_i = []
     if company_id:
         sql_i += " AND i.company_id = ?"
         params_i.append(company_id)
     for inv in db.execute(sql_i, params_i).fetchall():
-        recos.append("💰 Facture %s %s — %s (%s, échéance %s)" % (inv["statut"], inv["numero"], inv["company_name"], "%.2f MAD" % inv["ttc"], inv["echeance"] or "?"))
+        recos.append({"icon": "💰", "text": "Facture %s %s — %s (%s, échéance %s)" % (inv["statut"], inv["numero"], inv["company_name"], "%.2f MAD" % inv["ttc"], inv["echeance"] or "?"), "href": "/compta/balance-agee?societe=%d" % inv["company_id"]})
     if not recos:
-        recos.append("✅ Rien d'urgent : toutes les tâches sont à jour et aucune facture en attente.")
+        recos.append({"icon": "✅", "text": "Rien d'urgent : toutes les tâches sont à jour et aucune facture en attente.", "href": "/calendrier"})
     return recos
+
+
+def recos_to_html(recos):
+    return "\n".join('%s <a href="%s">%s</a>' % (r["icon"], _esc(r["href"], quote=True), _esc(r["text"])) for r in recos)
 
 
 def answer(message, db, user):
@@ -53,7 +58,7 @@ def answer(message, db, user):
     today = date.today().strftime("%Y-%m-%d")
 
     if any(w in msg for w in ("recommand", "quoi faire", "prioritaire", "suggestion")):
-        return "Voici mes recommandations :\n" + "\n".join(recommendations(db, company_id))
+        return "Voici mes recommandations — cliquez sur chaque ligne pour ouvrir sa source :\n" + recos_to_html(recommendations(db, company_id))
 
     if "mission" in msg or "planning" in msg or "gantt" in msg or "projet" in msg:
         rows = db.execute(

@@ -708,13 +708,13 @@ class Handler(BaseHTTPRequestHandler):
         alerts = []
         imp = db.execute("SELECT i.*, c.name AS cn FROM invoices i JOIN companies c ON c.id=i.company_id WHERE i.type='emise' AND i.statut='impayée' ORDER BY i.echeance LIMIT 5").fetchall()
         for i in imp:
-            alerts.append("Facture émise impayée : %s — %s — %.2f MAD (échéance %s)" % (i["numero"], i["cn"], i["ttc"], i["echeance"] or "?"))
+            alerts.append({"text": "Facture émise impayée : %s — %s — %.2f MAD (échéance %s)" % (i["numero"], i["cn"], i["ttc"], i["echeance"] or "?"), "href": "/compta/balance-agee?societe=%d" % i["company_id"]})
         a_venir = db.execute("SELECT COUNT(*) AS n FROM invoices WHERE statut='à venir'").fetchone()["n"]
         if a_venir:
-            alerts.append("%d facture(s) à venir ce mois-ci." % a_venir)
+            alerts.append({"text": "%d facture(s) à venir ce mois-ci." % a_venir, "href": "/compta/balance-agee"})
         late = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE status != 'Terminé' AND due_date < ?", (day_offset(0),)).fetchone()["n"]
         if late:
-            alerts.append("%d tâche(s) en retard." % late)
+            alerts.append({"text": "%d tâche(s) en retard." % late, "href": "/calendrier"})
         chart_benef = charts.bar_chart([(r["name"], r["benef"]) for r in filiales], color="#14171c")
         all_tasks = db.execute("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status").fetchall()
         donut = charts.donut_chart([(s["status"], s["n"], c) for s, c in zip(all_tasks, ["#b97a0a", "#1d4ed8", "#177a4c"])])
@@ -731,9 +731,10 @@ class Handler(BaseHTTPRequestHandler):
     def render_dashboard(self, user):
         db = get_db()
         companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+        recos = chatbot.recommendations(db, None)
         db.close()
         totals, rows, chart_benef, donut, chart_line, alerts = self.dashboard_ctx(companies)
-        self.send_html(views.dashboard_html(user, totals, rows, chart_benef, donut, chart_line, alerts, views.societe_form_html(), views.kpi_form_html(companies)))
+        self.send_html(views.dashboard_html(user, totals, rows, chart_benef, donut, chart_line, alerts, views.societe_form_html(), views.kpi_form_html(companies), recos=recos))
 
     def render_company(self, user, query):
         cid = query.get("id", [""])[0]

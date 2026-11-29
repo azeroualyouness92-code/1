@@ -46,6 +46,7 @@ Chaque société a sa **plateforme dédiée** sur `/societe?id=…` avec trois n
 - **Planning** : **diagramme de Gantt** façon Monday/Asana/TeamGantt, généré en SVG : une barre par mission (couleur selon le statut, remplissage = avancement), un losange par tâche à son échéance (vert/bleu/ambre selon le statut), ligne rouge « aujourd'hui », navigation mois précédent/suivant (`?mois=AAAA-MM`).
 - **Juridique** : **dossier juridique dédié** par société — upload de documents (PDF, images, Office…) catégorisés (Statuts, RC/ICE/TP, Contrat, Acte notarié, Contentieux, Social, Fiscal, Autre), téléchargement et suppression. Les documents juridiques restent aussi visibles dans l'espace documentaire global.
 - L'assistant IA répond aussi aux questions sur les missions (« missions en cours ? »).
+- **Recommandations suivables** : chaque recommandation (tableau de bord, calendrier, assistant IA) est un **lien cliquable vers sa source** — tâche → page société#tâches, facture → balance âgée, objectif → page société#objectifs. Un panneau « Recommandations du moment » regroupe tout sur le tableau de bord.
 - Migration auto v3→v4 (nouvelles colonnes `tasks.mission_id`, `documents.categorie`, table `missions`) + données de démo (missions, tâches liées, documents juridiques) injectées à la migration.
 
 ## v3 — Fiche société & Comptabilité groupe
