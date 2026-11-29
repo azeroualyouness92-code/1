@@ -1,5 +1,5 @@
 import html
-from db import STATUTS_TACHES, STATUTS_FACTURES
+from db import CATEGORIES_JURIDIQUES, STATUTS_FACTURES, STATUTS_MISSIONS, STATUTS_TACHES, month_label
 
 
 def esc(value):
@@ -334,7 +334,7 @@ def kpi_form_html(companies, error=""):
     )
 
 
-def company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit):
+def company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit, missions=(), juridique=(), gantt="", plan_mois="", plan_prev="", plan_next=""):
     chips = (
         '<div class="chips"><span class="chip">' + esc(c["secteur"]) + "</span>"
         '<span class="chip">' + esc(c["ville"]) + "</span>"
@@ -344,7 +344,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         + '<span class="chip">' + str(len(clients)) + " clients</span></div>"
     )
     tabs = ('<div class="tabs">'
-            '<a href="#fiche">Fiche</a><a href="#apercu">Vue d\'ensemble</a><a href="#objectifs">Objectifs</a><a href="#taches">Tâches</a>'
+            '<a href="#fiche">Fiche</a><a href="#apercu">Vue d\'ensemble</a><a href="#missions">Missions</a><a href="#planning">Planning</a><a href="#juridique">Juridique</a><a href="#objectifs">Objectifs</a><a href="#taches">Tâches</a>'
             '<a href="#employes">Employés</a><a href="#clients">Clients</a><a href="#factures">Factures</a><a href="#documents">Documents</a></div>')
     obj_html = []
     for o in objectives:
@@ -362,7 +362,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
             "<tr><td><strong>" + esc(t["title"]) + "</strong>" + ('<br><span class="muted">' + esc(t["description"]) + "</span>" if t["description"] else "") + "</td>"
             "<td>" + esc(t["employee_name"]) + "</td><td>" + status_badge(t["status"]) + "</td>"
             '<td>' + esc(t["due_date"] or "—") + "</td>"
-            '<td>' + esc(t["obj_label"] or "—") + "</td><td>" + esc(t["updated_at"]) + "</td></tr>"
+            '<td>' + esc(t["obj_label"] or "—") + "</td><td>" + esc(t["mission_label"] if "mission_label" in t.keys() and t["mission_label"] else "—") + "</td><td>" + esc(t["updated_at"]) + "</td></tr>"
         )
     emp_html = "".join(
         '<div class="emp"><div class="ename">' + esc(e["name"]) + "</div><div class=\"erole\">" + esc(e["role"]) + "</div>"
@@ -394,6 +394,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
     if can_edit:
         emp_opts = "".join('<option value="%d">%s</option>' % (e["id"], esc(e["name"])) for e in employees)
         obj_opts = '<option value="">—</option>' + "".join('<option value="%d">%s</option>' % (o["id"], esc(o["label"])) for o in objectives)
+        mis_opts = '<option value="">— aucune mission —</option>' + "".join('<option value="%d">%s</option>' % (m["id"], esc(m["title"])) for m in missions)
         st_opts = "".join('<option>%s</option>' % s for s in STATUTS_TACHES)
         inv_st = "".join('<option>%s</option>' % s for s in STATUTS_FACTURES)
         forms = (
@@ -403,6 +404,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
             '<label class="full">Description<textarea name="description" rows="2"></textarea></label>'
             '<label>Employé<select name="employe">' + emp_opts + "</select></label>"
             '<label>Objectif<select name="objectif">' + obj_opts + "</select></label>"
+            '<label>Mission<select name="mission">' + mis_opts + "</select></label>"
             '<label>Statut<select name="statut">' + st_opts + "</select></label>"
             '<label>Échéance<input name="due_date" type="date"></label>'
             '<button class="btn btn-primary" type="submit">Ajouter</button></form></details>'
@@ -437,6 +439,16 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
             '<label>Type<select name="type"><option value="recue">reçue (fournisseur)</option><option value="emise">émise</option></select></label>'
             '<button class="btn btn-primary" type="submit">Importer &amp; lire (OCR)</button>'
             '<p class="muted">Les champs sont extraits automatiquement ; la source reste visible pour vérification.</p></form></details>'
+            '<details class="form"><summary>+ Ajouter une mission</summary><form method="post" action="/mission/nouvelle" class="form-grid">'
+            '<input type="hidden" name="societe" value="' + str(c["id"]) + '">'
+            '<label class="full">Titre de la mission<input name="title" required></label>'
+            '<label class="full">Description<textarea name="description" rows="2"></textarea></label>'
+            '<label>Client<select name="client"><option value="">—</option>' + "".join('<option value="%d">%s</option>' % (cl["id"], esc(cl["name"])) for cl in clients) + "</select></label>"
+            '<label>Date de début<input name="date_debut" type="date"></label>'
+            '<label>Date de fin prévue<input name="date_fin" type="date"></label>'
+            '<label>Budget (MAD)<input name="budget" type="number" step="0.01" value="0"></label>'
+            '<label>Statut<select name="statut">' + "".join("<option>%s</option>" % s for s in STATUTS_MISSIONS) + "</select></label>"
+            '<button class="btn btn-primary" type="submit">Ajouter la mission</button></form></details>'
         )
     fiche_rows = []
     for key, label, _typ in FICHE_FIELDS:
@@ -450,6 +462,54 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         '<article class="panel" id="fiche"><div class="panel-head"><h2>Fiche société (identité légale, fiscale, bancaire, contact)</h2></div>'
         "<table><tbody>" + ("".join(fiche_rows) or '<tr><td class="muted">Fiche vide — complétez-la via « ✏️ Modifier la fiche ».</td></tr>') + "</tbody></table></article>"
     )
+    mis_rows = []
+    for m in missions:
+        st_opts = "".join('<option value="%s"%s>%s</option>' % (s, ' selected' if m["statut"] == s else "", s) for s in STATUTS_MISSIONS)
+        if can_edit:
+            statut_cell = ('<form method="post" action="/mission/statut" style="display:flex;gap:4px;align-items:center"><input type="hidden" name="id" value="' + str(m["id"]) + '"><input type="hidden" name="societe" value="' + str(c["id"]) + '"><select name="statut">' + st_opts + '</select><button class="btn btn-small" type="submit">OK</button></form>')
+            del_cell = ('<form method="post" action="/mission/supprimer" style="display:inline"><input type="hidden" name="id" value="' + str(m["id"]) + '"><input type="hidden" name="societe" value="' + str(c["id"]) + '"><button class="btn btn-small" type="submit">Supprimer</button></form>')
+        else:
+            statut_cell = status_badge(m["statut"])
+            del_cell = ""
+        mis_rows.append(
+            "<tr><td><strong>" + esc(m["title"]) + "</strong><br><span class=\"muted\">" + esc(m["description"]) + "</span></td>"
+            "<td>" + esc(m["client_name"] or "—") + "</td>"
+            "<td>" + esc(m["date_debut"] or "—") + "</td><td>" + esc(m["date_fin"] or "—") + "</td>"
+            "<td>" + fmt_mad(m["budget"]) + "</td>"
+            "<td>" + statut_cell + "</td>"
+            '<td>' + str(m["done"]) + "/" + str(m["total"]) + ' <div class="progress"><div style="width:' + str(m["pct"]) + '%"></div></div></td>'
+            "<td>" + del_cell + "</td></tr>"
+        )
+    missions_html = (
+        '<article class="panel" id="missions"><div class="panel-head"><h2>Missions (projets en cours)</h2><a class="btn btn-small" href="#planning">Voir le planning</a></div>'
+        "<table><thead><tr><th>Mission</th><th>Client</th><th>Début</th><th>Fin</th><th>Budget</th><th>Statut</th><th>Avancement</th><th></th></tr></thead><tbody>"
+        + ("".join(mis_rows) or '<tr><td colspan="8" class="muted">Aucune mission — ajoutez-en une ci-dessous.</td></tr>') + "</tbody></table></article>"
+    )
+    planning_html = (
+        '<article class="panel" id="planning"><div class="panel-head"><h2>Planning — ' + esc(month_label(plan_mois)) + '</h2>'
+        '<div style="display:flex;gap:8px">'
+        + '<a class="btn btn-small" href="/societe?id=' + str(c["id"]) + "&mois=" + esc(plan_prev) + '#planning">‹ ' + esc(month_label(plan_prev)) + "</a>"
+        + '<a class="btn btn-small" href="/societe?id=' + str(c["id"]) + "&mois=" + esc(plan_next) + '#planning">' + esc(month_label(plan_next)) + " ›</a></div></div>"
+        + gantt
+        + '<p class="muted">Barres = missions (couleur selon le statut, remplissage = avancement des tâches) · losanges = tâches à leur échéance (vert = terminée, bleu = en cours, ambre = à faire) · ligne rouge pointillée = aujourd\'hui.</p></article>'
+    )
+    jur_rows = []
+    for d in juridique:
+        cat = esc(d["categorie"].replace("juridique — ", "")) if d["categorie"] else ""
+        del_btn = (' <form method="post" action="/document/supprimer" style="display:inline"><input type="hidden" name="id" value="' + str(d["id"]) + '"><input type="hidden" name="retour" value="/societe?id=' + str(c["id"]) + '#juridique"><button class="btn btn-small" type="submit">Supprimer</button></form>') if can_edit else ""
+        jur_rows.append("<tr><td><strong>" + esc(d["name"]) + "</strong></td><td><span class=\"chip\">" + cat + "</span></td><td>" + fmt_size(d["size"]) + "</td><td>" + esc(d["uploaded_by"]) + "</td><td>" + esc(d["uploaded_at"]) + '</td><td><a class="btn btn-small" href="/document?id=' + str(d["id"]) + '">Télécharger</a>' + del_btn + "</td></tr>")
+    cat_opts = "".join("<option>" + esc(x) + "</option>" for x in CATEGORIES_JURIDIQUES)
+    jur_upload = ('<details class="form"><summary>📁 Ajouter un document juridique</summary><form method="post" action="/juridique/upload" enctype="multipart/form-data">'
+        '<input type="hidden" name="societe" value="' + str(c["id"]) + '">'
+        '<label class="full">Fichier (PDF, image, Office, txt…)<input type="file" name="file" required></label>'
+        '<label>Catégorie<select name="categorie">' + cat_opts + "</select></label>"
+        '<label>Nom affiché<input name="name"></label>'
+        '<button class="btn btn-primary" type="submit">Ajouter au dossier juridique</button></form></details>') if can_edit else ""
+    juridique_html = (
+        '<article class="panel" id="juridique"><div class="panel-head"><h2>Dossier juridique</h2><a class="btn btn-small" href="/documents?societe=' + str(c["id"]) + '">Tous les documents</a></div>'
+        "<table><thead><tr><th>Document</th><th>Catégorie</th><th>Taille</th><th>Par</th><th>Date</th><th></th></tr></thead><tbody>"
+        + ("".join(jur_rows) or '<tr><td colspan="6" class="muted">Aucun document juridique pour l\'instant.</td></tr>') + "</tbody></table>" + jur_upload + "</article>"
+    )
     body = (
         '<main class="wrap">'
         '<section class="hero" style="padding:40px 0 8px">'
@@ -461,10 +521,11 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         "<h1>" + esc(c["name"]) + "</h1>" + chips + tabs + "</section>"
         + fiche_html
         + '<article class="panel" id="apercu"><div class="panel-head"><h2>Vue d\'ensemble — CA sur 3 mois (MAD)</h2></div>' + chart_line + "</article>"
-        '<article class="panel" id="objectifs"><div class="panel-head"><h2>Objectifs &amp; avancement</h2></div>' + "".join(obj_html) + "</article>"
+        + missions_html + planning_html + juridique_html
+        + '<article class="panel" id="objectifs"><div class="panel-head"><h2>Objectifs &amp; avancement</h2></div>' + "".join(obj_html) + "</article>"
         '<article class="panel" id="taches"><div class="panel-head"><h2>Tâches</h2><a class="btn btn-small" href="/calendrier">Calendrier</a></div>'
-        "<table><thead><tr><th>Tâche</th><th>Employé</th><th>Statut</th><th>Échéance</th><th>Objectif</th><th>MàJ</th></tr></thead><tbody>"
-        + ("".join(task_rows) or '<tr><td colspan="6" class="muted">Aucune tâche.</td></tr>') + "</tbody></table></article>"
+        "<table><thead><tr><th>Tâche</th><th>Employé</th><th>Statut</th><th>Échéance</th><th>Objectif</th><th>Mission</th><th>MàJ</th></tr></thead><tbody>"
+        + ("".join(task_rows) or '<tr><td colspan="7" class="muted">Aucune tâche.</td></tr>') + "</tbody></table></article>"
         '<article class="panel" id="employes"><div class="panel-head"><h2>Employés</h2></div><div class="emp-grid">' + emp_html + "</div></article>"
         '<article class="panel" id="clients"><div class="panel-head"><h2>Clients</h2></div>'
         "<table><thead><tr><th>Client</th><th>Contact</th><th>Email</th><th>Téléphone</th></tr></thead><tbody>" + cli_rows + "</tbody></table></article>"

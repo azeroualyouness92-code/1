@@ -8,10 +8,12 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "portail.db")
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 IMPORT_DIR = os.path.join(BASE_DIR, "imports")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 STATUTS_TACHES = ["À faire", "En cours", "Terminé"]
 STATUTS_FACTURES = ["brouillon", "à venir", "émise", "payée", "impayée"]
+STATUTS_MISSIONS = ["préparation", "en cours", "en pause", "terminée"]
+CATEGORIES_JURIDIQUES = ["Statuts", "RC / ICE / TP", "Contrat", "Acte notarié", "Contentieux", "Social (CNSS…)", "Fiscal", "Autre"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -129,11 +131,24 @@ CREATE TABLE IF NOT EXISTS objectives (
     deadline TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS missions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    client_id INTEGER REFERENCES clients(id),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    date_debut TEXT,
+    date_fin TEXT,
+    budget REAL NOT NULL DEFAULT 0,
+    statut TEXT NOT NULL DEFAULT 'préparation',
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     company_id INTEGER NOT NULL REFERENCES companies(id),
     employee_id INTEGER NOT NULL REFERENCES employees(id),
     objective_id INTEGER REFERENCES objectives(id),
+    mission_id INTEGER REFERENCES missions(id),
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'À faire',
@@ -175,7 +190,8 @@ CREATE TABLE IF NOT EXISTS documents (
     mime TEXT NOT NULL DEFAULT 'application/octet-stream',
     size INTEGER NOT NULL DEFAULT 0,
     uploaded_by TEXT NOT NULL DEFAULT '',
-    uploaded_at TEXT NOT NULL
+    uploaded_at TEXT NOT NULL,
+    categorie TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
@@ -184,7 +200,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 """
 
-ALL_TABLES = ["sessions", "invoices", "kpi_monthly", "documents", "tasks", "objectives", "clients", "employees", "companies", "users", "meta"]
+ALL_TABLES = ["sessions", "import_lines", "import_batches", "entry_lines", "entries", "accounts", "missions", "invoices", "kpi_monthly", "documents", "tasks", "objectives", "clients", "employees", "companies", "users", "meta"]
 
 
 def get_db():
@@ -259,6 +275,16 @@ def init_db():
             db.execute("ALTER TABLE companies ADD COLUMN capital REAL NOT NULL DEFAULT 0")
         db.execute("UPDATE companies SET statut = 'active' WHERE statut = ''")
         db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '3')")
+        db.commit()
+    if version < 4:
+        cols = [r[1] for r in db.execute("PRAGMA table_info(tasks)").fetchall()]
+        if "mission_id" not in cols:
+            db.execute("ALTER TABLE tasks ADD COLUMN mission_id INTEGER REFERENCES missions(id)")
+        cols = [r[1] for r in db.execute("PRAGMA table_info(documents)").fetchall()]
+        if "categorie" not in cols:
+            db.execute("ALTER TABLE documents ADD COLUMN categorie TEXT NOT NULL DEFAULT ''")
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '4')")
+        seed_missions_demo(db)
         db.commit()
     from compta import rebuild_from_invoices, seed_accounts
 
@@ -421,4 +447,50 @@ def seed(db):
         db.execute(
             "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (NULL, ?, ?, 'text/plain', ?, 'admin', ?)",
             (name, stored, len(content.encode("utf-8")), day_offset(-5)),
+        )
+    seed_missions_demo(db)
+
+
+def seed_missions_demo(db):
+    if db.execute("SELECT COUNT(*) AS n FROM missions").fetchone()["n"]:
+        return
+    demo = [
+        (1, "Coordination groupe — bilan mensuel", None, day_offset(-25), day_offset(5), 0, "en cours"),
+        (2, "Accompagnement stratégique Q4", 0, day_offset(-20), day_offset(25), 180000, "en cours"),
+        (2, "Audit interne & procédures", 1, day_offset(-10), day_offset(40), 60000, "en cours"),
+        (3, "Refonte site web & identité", 0, day_offset(-15), day_offset(20), 95000, "en cours"),
+        (3, "Campagne marketing digitale", 1, day_offset(2), day_offset(45), 70000, "préparation"),
+        (4, "Étude logistique Tanger", 0, day_offset(-30), day_offset(10), 120000, "en cours"),
+        (5, "Dossier RH & recrutement", 0, day_offset(-5), day_offset(30), 45000, "préparation"),
+    ]
+    for cid, title, client_off, d0, d1, budget, statut in demo:
+        client_id = None
+        if client_off is not None:
+            row = db.execute("SELECT id FROM clients WHERE company_id = ? ORDER BY id LIMIT 1 OFFSET ?", (cid, client_off)).fetchone()
+            client_id = row["id"] if row else None
+        cur = db.execute(
+            "INSERT INTO missions (company_id, client_id, title, description, date_debut, date_fin, budget, statut, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (cid, client_id, title, "Mission de démonstration — à remplacer par vos vraies missions.", d0, d1, budget, statut, day_offset(0)),
+        )
+        mid = cur.lastrowid
+        emp = db.execute("SELECT id FROM employees WHERE company_id = ? ORDER BY id LIMIT 1", (cid,)).fetchone()
+        emp_id = emp["id"] if emp else 1
+        for t, due, st in (("Livrable 1 — cadrage", day_offset(-2), "Terminé"), ("Livrable 2 — exécution", day_offset(12), "En cours"), ("Clôture & rapport final", day_offset(24), "À faire")):
+            db.execute(
+                "INSERT INTO tasks (company_id, employee_id, objective_id, mission_id, title, description, status, due_date, updated_at) VALUES (?, ?, NULL, ?, ?, '', ?, ?, ?)",
+                (cid, emp_id, mid, t, st, due, day_offset(0)),
+            )
+    for cid, cat, fname, content in (
+        (1, "Statuts", "Statuts_AZER_ADVISERS.txt", "STATUTS — AZER ADVISERS SARL AU, Kénitra (document de démonstration, remplacer par les statuts signés).\n"),
+        (1, "RC / ICE / TP", "Attestation_RC_ICE_TP_AZER.txt", "RC Kénitra · ICE 003378527000026 · NIF 54020081 · TP 20118127 (démonstration).\n"),
+        (2, "Contrat", "Contrat_mission_type.txt", "Contrat de mission type — AZER Travaux (démonstration).\n"),
+        (2, "RC / ICE / TP", "Attestation_RC_ICE_TP_Travaux.txt", "Attestation RC/ICE/TP — AZER Travaux (démonstration).\n"),
+        (3, "Statuts", "Statuts_AZER_Digital.txt", "STATUTS — AZER Digital (démonstration).\n"),
+    ):
+        stored = "demo_jur_" + secrets.token_hex(8) + ".txt"
+        with open(os.path.join(UPLOAD_DIR, stored), "w", encoding="utf-8") as fh:
+            fh.write(content)
+        db.execute(
+            "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at, categorie) VALUES (?, ?, ?, 'text/plain; charset=utf-8', ?, 'admin', ?, ?)",
+            (cid, fname, stored, len(content.encode("utf-8")), day_offset(-3), "juridique — " + cat),
         )

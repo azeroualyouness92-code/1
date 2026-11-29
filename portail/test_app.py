@@ -322,6 +322,58 @@ def test_views_traceability_render():
     con.close()
 
 
+def test_v4_missions_juridique_gantt():
+    import charts
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    assert con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "4"
+    assert con.execute("SELECT COUNT(*) AS n FROM missions").fetchone()["n"] >= 5
+    assert con.execute("SELECT COUNT(*) AS n FROM tasks WHERE mission_id IS NOT NULL").fetchone()["n"] >= 10
+    assert con.execute("SELECT COUNT(*) AS n FROM documents WHERE categorie LIKE 'juridique%'").fetchone()["n"] >= 3
+    m = db.month_str(0)
+    missions = []
+    for r in con.execute("SELECT * FROM missions WHERE company_id = 2").fetchall():
+        tasks = con.execute("SELECT title, status, due_date FROM tasks WHERE mission_id = ? AND due_date LIKE ?", (r["id"], m + "-%")).fetchall()
+        missions.append(dict(r, tasks=[dict(t) for t in tasks], pct=33))
+    svg = charts.gantt_chart(missions, m, db.day_offset(0))
+    assert svg.startswith("<svg") and "<rect" in svg and "AUJOURD" in svg.upper()
+    svg2 = charts.gantt_chart([], "2020-01", "2020-01-15")
+    assert "Aucune mission" in svg2
+    con.close()
+
+
+def test_v4_company_render():
+    import charts
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    user = {"username": "admin", "role": "admin", "company_id": None}
+    c = con.execute("SELECT * FROM companies WHERE id = 2").fetchone()
+    missions = [dict(m, client_name=None, total=3, done=1, pct=33) for m in con.execute("SELECT * FROM missions WHERE company_id = 2").fetchall()]
+    tasks = con.execute("SELECT t.*, e.name AS employee_name, o.label AS obj_label, mi.title AS mission_label FROM tasks t JOIN employees e ON e.id = t.employee_id LEFT JOIN objectives o ON o.id = t.objective_id LEFT JOIN missions mi ON mi.id = t.mission_id WHERE t.company_id = 2").fetchall()
+    juridique = con.execute("SELECT * FROM documents WHERE company_id = 2 AND categorie LIKE 'juridique%'").fetchall()
+    gantt = charts.gantt_chart(missions, db.month_str(0), db.day_offset(0))
+    h = views.company_html(user, c, [], "<svg></svg>", [], [], tasks, [], [], [], True, missions, juridique, gantt, db.month_str(0), "2026-10", "2026-12")
+    assert 'id="missions"' in h and 'id="planning"' in h and 'id="juridique"' in h
+    assert "/mission/nouvelle" in h and "/juridique/upload" in h and 'name="mission"' in h
+    assert "/mission/statut" in h and "/mission/supprimer" in h
+    assert "<svg" in h and "juridique — " in h or "Contrat" in h
+    con.close()
+
+
+def test_chatbot_missions():
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    user = {"id": 1, "role": "admin", "username": "admin", "company_id": None}
+    r = chatbot.answer("quelles sont les missions en cours ?", con, user)
+    assert "Missions en cours" in r and "Planning" in r
+    con.close()
+
+
 def test_views_compta_render():
     import compta
 

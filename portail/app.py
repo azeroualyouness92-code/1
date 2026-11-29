@@ -297,6 +297,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.create_kpi(user, fields)
         if path == "/tache/nouvelle":
             return self.create_task(user, fields)
+        if path == "/mission/nouvelle":
+            return self.create_mission(user, fields)
+        if path == "/mission/statut":
+            return self.update_mission_statut(user, fields)
+        if path == "/mission/supprimer":
+            return self.delete_mission(user, fields)
+        if path == "/juridique/upload":
+            return self.upload_juridique(user, fields, files)
         if path == "/objectif/nouveau":
             return self.create_objective(user, fields)
         if path == "/client/nouveau":
@@ -405,11 +413,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
         db = get_db()
         db.execute(
-            "INSERT INTO tasks (company_id, employee_id, objective_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tasks (company_id, employee_id, objective_id, mission_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 societe,
                 body.get("employe", [""])[0] or db.execute("SELECT id FROM employees WHERE company_id = ? LIMIT 1", (societe,)).fetchone()["id"],
                 body.get("objectif", [""])[0] or None,
+                body.get("mission", [""])[0] or None,
                 body.get("title", [""])[0].strip(),
                 body.get("description", [""])[0].strip(),
                 body.get("statut", ["À faire"])[0],
@@ -523,22 +532,104 @@ class Handler(BaseHTTPRequestHandler):
         db.close()
         self.redirect("/documents")
 
+    def create_mission(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        db = get_db()
+        db.execute(
+            "INSERT INTO missions (company_id, client_id, title, description, date_debut, date_fin, budget, statut, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                societe,
+                body.get("client", [""])[0] or None,
+                body.get("title", [""])[0].strip(),
+                body.get("description", [""])[0].strip(),
+                body.get("date_debut", [""])[0] or None,
+                body.get("date_fin", [""])[0] or None,
+                to_float(body.get("budget", ["0"])[0]),
+                body.get("statut", ["préparation"])[0],
+                day_offset(0),
+            ),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#missions")
+
+    def update_mission_statut(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        mid = body.get("id", [""])[0]
+        statut = body.get("statut", [""])[0]
+        db = get_db()
+        row = db.execute("SELECT company_id FROM missions WHERE id = ?", (mid,)).fetchone()
+        if not row or str(row["company_id"]) != str(societe):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Mission introuvable.", user), status=403)
+        db.execute("UPDATE missions SET statut = ? WHERE id = ?", (statut, mid))
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#missions")
+
+    def delete_mission(self, user, body):
+        societe = body.get("societe", [""])[0]
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez modifier que votre société.", user), status=403)
+        mid = body.get("id", [""])[0]
+        db = get_db()
+        row = db.execute("SELECT company_id FROM missions WHERE id = ?", (mid,)).fetchone()
+        if not row or str(row["company_id"]) != str(societe):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Mission introuvable.", user), status=403)
+        db.execute("UPDATE tasks SET mission_id = NULL WHERE mission_id = ?", (mid,))
+        db.execute("DELETE FROM missions WHERE id = ?", (mid,))
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#missions")
+
+    def upload_juridique(self, user, fields, files):
+        finfo = files.get("file")
+        societe = fields.get("societe", [""])[0]
+        if not finfo:
+            return self.redirect("/societe?id=" + societe + "#juridique")
+        if not self.can_edit_company(user, societe):
+            return self.send_html(views.simple_message_page("Interdit", "Dossier juridique réservé à votre société.", user), status=403)
+        stored, mime, err = save_upload(finfo)
+        if err:
+            return self.send_html(views.simple_message_page("Upload impossible", err, user), status=400)
+        name = fields.get("name", [""])[0].strip() or os.path.basename(finfo["filename"])
+        categorie = "juridique — " + (fields.get("categorie", ["Autre"])[0] or "Autre")
+        db = get_db()
+        db.execute(
+            "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at, categorie) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (societe, name, stored, mime, len(finfo["data"]), user["username"], day_offset(0), categorie),
+        )
+        db.commit()
+        db.close()
+        self.redirect("/societe?id=" + societe + "#juridique")
+
     def delete_document(self, user, fields):
-        if user["role"] != "admin":
-            return self.send_html(views.simple_message_page("Interdit", "Réservé à l'administrateur.", user), status=403)
         did = fields.get("id", [""])[0]
+        retour = fields.get("retour", ["/documents"])[0]
+        if not retour.startswith("/"):
+            retour = "/documents"
         db = get_db()
         row = db.execute("SELECT * FROM documents WHERE id = ?", (did,)).fetchone()
-        if row:
-            try:
-                os.remove(os.path.join(UPLOAD_DIR, row["stored_name"]))
-            except OSError:
-                pass
-            db.execute("DELETE FROM documents WHERE id = ?", (did,))
-            db.execute("UPDATE invoices SET document_id = NULL WHERE document_id = ?", (did,))
-            db.commit()
+        if not row:
+            db.close()
+            return self.redirect(retour)
+        if user["role"] != "admin" and not self.can_edit_company(user, str(row["company_id"] or "")):
+            db.close()
+            return self.send_html(views.simple_message_page("Interdit", "Vous ne pouvez supprimer que les documents de votre société.", user), status=403)
+        try:
+            os.remove(os.path.join(UPLOAD_DIR, row["stored_name"]))
+        except OSError:
+            pass
+        db.execute("DELETE FROM documents WHERE id = ?", (did,))
+        db.execute("UPDATE invoices SET document_id = NULL WHERE document_id = ?", (did,))
+        db.commit()
         db.close()
-        self.redirect("/documents")
+        self.redirect(retour)
 
     def download_document(self, user, query):
         did = query.get("id", [""])[0]
@@ -659,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
         employees = db.execute("SELECT e.*, u.username FROM employees e LEFT JOIN users u ON u.id = e.user_id WHERE e.company_id = ? ORDER BY e.name", (cid,)).fetchall()
         clients = db.execute("SELECT * FROM clients WHERE company_id = ? ORDER BY name", (cid,)).fetchall()
         tasks = db.execute(
-            "SELECT t.*, e.name AS employee_name, o.label AS obj_label FROM tasks t JOIN employees e ON e.id = t.employee_id LEFT JOIN objectives o ON o.id = t.objective_id WHERE t.company_id = ? ORDER BY t.due_date, t.id",
+            "SELECT t.*, e.name AS employee_name, o.label AS obj_label, m.title AS mission_label FROM tasks t JOIN employees e ON e.id = t.employee_id LEFT JOIN objectives o ON o.id = t.objective_id LEFT JOIN missions m ON m.id = t.mission_id WHERE t.company_id = ? ORDER BY t.due_date, t.id",
             (cid,),
         ).fetchall()
         objectives = []
@@ -669,9 +760,28 @@ class Handler(BaseHTTPRequestHandler):
             objectives.append(dict(o, total=ot, done=od, pct=int(100 * od / ot) if ot else 0))
         invoices = db.execute("SELECT * FROM invoices WHERE company_id = ? ORDER BY date DESC, id DESC", (cid,)).fetchall()
         docs = db.execute("SELECT * FROM documents WHERE company_id = ? OR company_id IS NULL ORDER BY uploaded_at DESC", (cid,)).fetchall()
+        missions = []
+        for m in db.execute("SELECT m.*, cl.name AS client_name FROM missions m LEFT JOIN clients cl ON cl.id = m.client_id WHERE m.company_id = ? ORDER BY m.date_debut, m.id", (cid,)).fetchall():
+            mt = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE mission_id = ?", (m["id"],)).fetchone()["n"]
+            md = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE mission_id = ? AND status = 'Terminé'", (m["id"],)).fetchone()["n"]
+            missions.append(dict(m, total=mt, done=md, pct=int(100 * md / mt) if mt else 0))
+        juridique = db.execute("SELECT * FROM documents WHERE company_id = ? AND categorie LIKE 'juridique%' ORDER BY uploaded_at DESC, id DESC", (cid,)).fetchall()
+        plan_mois = query.get("mois", [""])[0]
+        if not re.match(r"^\d{4}-\d{2}$", plan_mois):
+            plan_mois = month_str(0)
+        y, mo = int(plan_mois[:4]), int(plan_mois[5:7])
+        ny, nm = (y - 1, 12) if mo == 1 else (y, mo - 1)
+        plan_prev = "%04d-%02d" % (ny, nm)
+        ny, nm = (y + 1, 1) if mo == 12 else (y, mo + 1)
+        plan_next = "%04d-%02d" % (ny, nm)
+        gantt_rows = []
+        for m in missions:
+            mtasks = db.execute("SELECT title, status, due_date FROM tasks WHERE mission_id = ? AND due_date LIKE ? ORDER BY due_date", (m["id"], plan_mois + "-%")).fetchall()
+            gantt_rows.append(dict(m, tasks=[dict(t) for t in mtasks]))
+        gantt = charts.gantt_chart(gantt_rows, plan_mois, day_offset(0))
         db.close()
         can_edit = self.can_edit_company(user, cid)
-        self.send_html(views.company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit))
+        self.send_html(views.company_html(user, c, kpis, chart_line, employees, clients, tasks, objectives, invoices, docs, can_edit, missions, juridique, gantt, plan_mois, plan_prev, plan_next))
 
     def render_calendar(self, user, query):
         m = query.get("mois", [""])[0]
