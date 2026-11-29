@@ -116,7 +116,7 @@ def test_multipart_parser():
         b"------xyz--\r\n"
     )
     fields, files = app.parse_multipart(body, "multipart/form-data; boundary=----xyz")
-    assert fields["societe"] == "2"
+    assert fields["societe"] == ["2"]
     assert files["file"]["filename"] == "f.txt"
     assert files["file"]["data"] == b"hello"
 
@@ -124,3 +124,168 @@ def test_multipart_parser():
 def test_fmt_mad():
     assert views.fmt_mad(12000) == "12 000,00 MAD"
     assert views.fmt_mad(None) == "—"
+
+
+def test_compta_seed_and_invoice_entries():
+    import compta
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    assert con.execute("SELECT COUNT(*) AS n FROM accounts").fetchone()["n"] >= 14
+    n_entries = con.execute("SELECT COUNT(*) AS n FROM entries WHERE source = 'facture'").fetchone()["n"]
+    assert n_entries > 40, n_entries
+    bad = con.execute(
+        "SELECT e.id FROM entries e LEFT JOIN (SELECT entry_id, SUM(debit) AS d, SUM(credit) AS c FROM entry_lines GROUP BY entry_id) t ON t.entry_id = e.id WHERE ABS(COALESCE(t.d, 0) - COALESCE(t.c, 0)) > 0.01"
+    ).fetchall()
+    assert not bad, bad
+    inv = con.execute("SELECT * FROM invoices WHERE type = 'emise' AND statut = 'payée' LIMIT 1").fetchone()
+    codes = {l["account_code"] for l in con.execute("SELECT l.account_code FROM entry_lines l JOIN entries e ON e.id = l.entry_id WHERE e.invoice_id = ? AND e.journal = 'VTE'", (inv["id"],)).fetchall()}
+    assert {"411", "7071", "4441"} <= codes, codes
+    assert con.execute("SELECT COUNT(*) AS n FROM entries WHERE invoice_id = ? AND journal = 'BNQ'", (inv["id"],)).fetchone()["n"] == 1
+    inv2 = con.execute("SELECT * FROM invoices WHERE type = 'recue' LIMIT 1").fetchone()
+    codes2 = {l["account_code"] for l in con.execute("SELECT l.account_code FROM entry_lines l JOIN entries e ON e.id = l.entry_id WHERE e.invoice_id = ? AND e.journal = 'ACH'", (inv2["id"],)).fetchall()}
+    assert {"6111", "3441", "401"} <= codes2, codes2
+    con.close()
+
+
+def test_compta_post_entry_balance_validation():
+    import compta
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    try:
+        compta.post_entry(con, 2, "2026-01-15", "OD", "T1", "déséquilibré", [("613", 100, 0, ""), ("5121", 0, 90, "")])
+        raise AssertionError("devait lever ValueError")
+    except ValueError:
+        pass
+    eid = compta.post_entry(con, 2, "2026-01-15", "OD", "T2", "ok", [("613", 100, 0, "frais"), ("5121", 0, 100, "banque")])
+    con.commit()
+    assert con.execute("SELECT COUNT(*) AS n FROM entry_lines WHERE entry_id = ?", (eid,)).fetchone()["n"] == 2
+    con.close()
+
+
+def test_compta_reports():
+    import compta
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    m = db.month_str(0)
+    bal = compta.balance(con, 2, m)
+    assert bal
+    assert abs(round(sum(r["d"] for r in bal), 2) - round(sum(r["c"] for r in bal), 2)) <= 0.01
+    t = compta.tva(con, 2, m)
+    assert set(t) == {"collectee", "recuperable", "due"}
+    c = compta.cpc(con, 2, m)
+    assert c["resultat"] == round(c["produits"] - c["charges"], 2)
+    ca = compta.ca_mois(con, 2, m)
+    direct = con.execute("SELECT COALESCE(SUM(ht), 0) AS s FROM invoices WHERE company_id = 2 AND type = 'emise' AND date LIKE ?", (m + "-%",)).fetchone()["s"]
+    assert ca == direct
+    g = compta.balance(con, None, m, consolidate=True)
+    assert abs(round(sum(r["d"] for r in g), 2) - round(sum(r["c"] for r in g), 2)) <= 0.01
+    j = compta.journal(con, 2, m)
+    assert j and all("lines" in e for e in j)
+    assert compta.grand_livre(con, "411", 2, m) is not None
+    assert isinstance(compta.balance_agee(con, 2), list)
+    assert isinstance(compta.tresorerie(con, 2), float)
+    con.close()
+
+
+def test_parse_mae_delimited():
+    import compta
+
+    text = (
+        "Journal|Pièce|Compte|Libellé|Débit|Crédit|Date|Échéance\n"
+        "VTE|F100|411|Client A|12000,00||15/01/2026|15/02/2026\n"
+        "VTE|F100|7071|Prestation conseil||10000,00|15/01/2026|15/02/2026\n"
+        "VTE|F100|4441|TVA 20%||2000,00|15/01/2026|15/02/2026\n"
+        "ACH|F101|6111|Achat fournitures|5000,00||20/01/2026|\n"
+        "ACH|F101|3441|TVA récupérable|1000,00||20/01/2026|\n"
+        "ACH|F101|401|Fournisseur B||6000,00|20/01/2026|\n"
+    )
+    fmt, parsed, errors = compta.parse_mae(text)
+    assert fmt == "delimite"
+    assert len(parsed) == 6
+    assert parsed[0]["compte"] == "411"
+    assert parsed[0]["debit"] == 12000.0
+    assert parsed[1]["credit"] == 10000.0
+    assert parsed[0]["date"] == "2026-01-15"
+    assert parsed[0]["echeance"] == "2026-02-15"
+    entries, perrors = compta.group_pieces(parsed)
+    assert len(entries) == 2 and not perrors, perrors
+    assert all(e["équilibrée"] for e in entries)
+
+
+def test_parse_mae_positional_i7():
+    import compta
+
+    text = (
+        "AZER TRAVAUX\n"
+        "VTE F200 411 Client Beta Facture conseil 24000.00 D 150126\n"
+        "VTE F200 7071 Prestations 20000.00 C 150126\n"
+        "VTE F200 4441 TVA 4000.00 C 150126\n"
+    )
+    fmt, parsed, errors = compta.parse_mae(text)
+    assert fmt == "positionnel"
+    assert len(parsed) == 3, parsed
+    entries, perrors = compta.group_pieces(parsed)
+    assert not perrors, perrors
+    assert entries[0]["équilibrée"]
+
+
+def test_parse_mae_montant_sens():
+    import compta
+
+    text = "Journal;Pièce;Compte;Libellé;Montant;Sens;Date\nOD;P1;613;Frais divers;1500,50;D;03/02/2026\nOD;P1;5121;Banque;1500,50;C;03/02/2026\n"
+    fmt, parsed, errors = compta.parse_mae(text)
+    assert fmt == "delimite"
+    entries, perrors = compta.group_pieces(parsed)
+    assert len(entries) == 1 and entries[0]["équilibrée"], perrors
+    assert parsed[0]["debit"] == 1500.5 and parsed[1]["credit"] == 1500.5
+
+
+def test_import_lines_to_records():
+    import compta
+
+    recs = compta.import_lines_to_records([{"montant": 100.0, "sens": "C"}, {"montant": 50.0, "sens": "D"}])
+    assert recs[0]["credit"] == 100.0 and recs[0]["debit"] == 0.0
+    assert recs[1]["debit"] == 50.0 and recs[1]["credit"] == 0.0
+
+
+def test_norm_date_amount():
+    import compta
+
+    assert compta.norm_date("15/01/2026") == "2026-01-15"
+    assert compta.norm_date("150126") == "2026-01-15"
+    assert compta.norm_date("01-02-2026") == "2026-02-01"
+    assert compta.norm_date("") == ""
+    assert compta.parse_amount("12 000,00") == 12000.0
+    assert compta.parse_amount("abc") == 0.0
+
+
+def test_views_compta_render():
+    import compta
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    user = {"username": "admin", "role": "admin", "company_id": None}
+    companies = con.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+    m = db.month_str(0)
+    body = views.compta_overview_body({
+        "ca": 1000, "depenses": 200, "resultat": 800, "tva_due": 160, "banque": 5000,
+        "chart_ca": charts.bar_chart([("a", 1)]), "chart_res": charts.bar_chart([("b", 2)]),
+        "last_entries": views.entries_table_html(compta.journal(con, 2, m), limit=5),
+    })
+    page = views.compta_page(user, "Vue d'ensemble", "Vue d'ensemble", "groupe", m, "/compta", companies, body, True)
+    assert "compta-nav" in page and "pico.min.css" in page and "Groupe consolidé" in page
+    h = views.ecriture_form_html(user, companies, "2", con.execute("SELECT * FROM accounts ORDER BY code").fetchall())
+    assert "/compta/ecriture" in h and "addLine" in h
+    h = views.import_preview_html(user, {"id": 1, "filename": "x.mae", "fmt": "delimite"}, [{"date": "2026-01-15", "journal": "VTE", "piece": "F1", "label": "l", "lines": [], "debit": 1, "credit": 1, "équilibrée": True}], [])
+    assert "Valider et écrire au journal" in h
+    c = con.execute("SELECT * FROM companies WHERE id = 1").fetchone()
+    h = views.societe_edit_html(user, c)
+    assert "ICE" in h and "RIB" in h and "/societe/editer" in h
+    con.close()

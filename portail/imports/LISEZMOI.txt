@@ -1,0 +1,6 @@
+Déposez ici vos exports Sage (.mae) à intégrer dans AZER Portail.
+
+- Un fichier .mae par société, ou un fichier multi-sociétés (avec colonne code société).
+- Alternative acceptée : export CSV depuis Sage (plus simple à parser).
+- Les fichiers déposés ici sont traités par la page « Comptabilité → Importer un fichier Sage ».
+- Ce dossier est ignoré par git (voir .gitignore) : vos données comptables ne partent pas sur GitHub.
