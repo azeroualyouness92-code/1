@@ -1,56 +1,64 @@
-# Portail Groupe
+# AZER Portail — Portail Groupe (AZER ADVISERS)
 
-Site web interne : vous vous connectez et vous voyez l'ensemble du travail (tâches) réalisé par vos différentes sociétés et leurs employés.
+Portail interne de la société mère **AZER ADVISERS** (Kénitra — conseil de gestion & accompagnement) pour piloter ses **14 filiales** : visibilité générale (CA, bénéfice, rentabilité, objectifs, graphiques), puis par société : employés, clients, tâches, factures, documents. Devise : **MAD**, suivi **mensuel**.
 
-## Lancer l'application
+100 % bibliothèque standard Python 3 + template CSS **Pico v2.1.1 (MIT)** téléchargé et servi localement (`static/pico.min.css`, voir `static/ATTRIBUTION.md`). Aucune dépendance à installer.
+
+## Lancer
 
 ```bash
 cd portail
 python3 app.py
 ```
 
-Puis ouvrir [http://127.0.0.1:8000](http://127.0.0.1:8000) dans un navigateur.
+Ouvrir [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
-Aucune dépendance à installer : uniquement la bibliothèque standard de Python 3.
+## Comptes de démonstration
 
-## Identifiants de démonstration
+| Compte | Mot de passe | Rôle |
+|---|---|---|
+| `admin` | `admin123` | admin (voit tout, saisit tout) |
+| `resp_travaux` | `Travaux2025!` | responsable de la filiale AZER Travaux (id 2) |
+| `resp_digital` | `Digital2025!` | responsable de la filiale AZER Digital (id 3) |
 
-- Utilisateur : `admin`
-- Mot de passe : `admin123`
+À changer en production. Mots de passe hachés (PBKDF2-SHA256 + sel), jamais en clair.
 
-À changer avant toute mise en production (table `users` de la base `portail.db`).
-
-## Fonctionnement
-
-- Connexion : mot de passe haché (PBKDF2-SHA256) + session par cookie HttpOnly (8 h).
-- Tableau de bord : nombre de sociétés, d'employés, de tâches ; liste de toutes les tâches avec société, employé, statut (À faire / En cours / Terminé), échéance et dernière mise à jour.
-- Filtres par société, par employé et par statut.
-- Page par société : liste de ses employés (poste, email, tâches en cours) et détail de leur travail.
-- Données dans `portail.db` (SQLite), créées automatiquement avec des données de démonstration au premier lancement.
-
-## Design
-
-L'interface s'inspire du template Framer « ConsultTitans » (consulting) : navigation fixe, bandeau hero avec gros titre et boutons d'action, cartes statistiques, pastilles de statut, grille de sociétés, formulaire en carte, pied de page. Palette crème / encre / accent lime.
-
-## Créer un compte pour un nouvel employé
-
-Deux façons :
-
-1. **Depuis le site**, connecté en tant qu'administrateur : bouton « Ajouter un employé » en haut à droite, puis remplir le formulaire (société, nom, poste, email, identifiant, mot de passe). Cela crée la fiche employé et son compte de connexion (rôle `employe`).
-
-2. **En ligne de commande**, directement dans la base `portail.db` :
-
+Créer un compte en ligne de commande :
 ```bash
-python3 ajouter_employe.py --username sarah --password "MotDePasse123!" --nom "Sarah Leroy" --poste "Assistante" --email "sarah@beta.fr" --societe 2
+python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia Benali" --poste "Chef de projet" --email "nadia@azer.ma" --societe 4 --role responsable
 ```
 
-Pour connaître l'id d'une société : `python3 -c "import sqlite3; print(sqlite3.connect('portail.db').execute('SELECT id, name FROM companies').fetchall())"`
+## Fonctionnalités
 
-Le mot de passe n'est **jamais stocké en clair** : il est haché (PBKDF2-SHA256 avec un sel aléatoire) dans la table `users`, et la fiche employé est reliée au compte via la colonne `employees.user_id`.
+- **Tableau de bord (admin)** : KPIs consolidés du mois (CA, dépenses, bénéfice, marge, tâches, créances impayées), alertes, graphiques SVG (bénéfice par société, donut des tâches, courbe CA 3 mois), tableau des 15 sociétés avec objectif atteint %, formulaires « ajouter une filiale » et « saisir les KPI du mois ».
+- **Page société** : vue d'ensemble (courbe CA/dépenses 3 mois), objectifs avec barres de progression (liés aux tâches), tâches, employés (avec compte), clients, factures reçues/émises (statuts : brouillon, à venir, émise, payée, impayée), documents de la société + formulaires d'ajout.
+- **Calendrier** : tâches par jour du mois + **recommandations** (retards, aujourd'hui, objectifs en retard, factures en attente).
+- **Import de factures (OCR)** : upload PDF/image/txt → extraction du texte (pypdf si installé, sinon couche texte PDF naive, Tesseract+pytesseract si installé pour les images) → champs extraits par regex (n°, date, échéance, fournisseur, HT, TVA, TTC) → formulaire pré-rempli **avec la source visible à côté** pour vérification → validation. La source reste téléchargeable depuis la facture (bouton « source »).
+- **Espace documentaire** : upload (PDF, images, txt, csv, Office, zip — max 10 Mo), recherche par nom, filtre par société, téléchargement, suppression (admin). Stockage dans `portail/uploads/` (non versionné).
+- **Assistant IA (chat)** : `/chat` — assistant intégré hors-ligne basé sur tes données (tâches du jour, retards, objectifs, factures, résumé, société X). Point d'extension prévu pour brancher un LLM via clé API.
+- **Droits** : admin = tout ; responsable = sa société en édition ; employé = lecture seule de sa société.
 
-## Pour aller plus loin en production
+## Structure
 
-- Héberger sur un serveur réel avec HTTPS (certificat SSL).
-- Créer un compte par employé (les employés voient uniquement leur société).
-- Ajouter des projets, des feuilles de temps, des rapports d'activité, des notifications.
-- Sauvegarder régulièrement `portail.db`.
+- `app.py` — serveur HTTP, routes, droits, upload/download, endpoint chat
+- `db.py` — schéma SQLite v2 + données de démo (mère + 14 filiales, clients, objectifs, tâches, factures, KPI 3 mois, documents)
+- `views.py` — pages HTML + thème (Pico en base, thème perso par-dessus)
+- `charts.py` — graphiques SVG (barres, donut, courbe, progression)
+- `ocr.py` — extraction texte facture + parsing + génération du PDF de démo
+- `chatbot.py` — assistant rule-based
+- `test_app.py` — tests (`python3 -m pytest test_app.py` ou exécution manuelle)
+- `static/` — template Pico (MIT) + attribution
+- `uploads/` — fichiers uploadés (gitigné)
+
+## Tests
+
+```bash
+python3 -m pytest test_app.py -q     # si pytest est installé
+```
+
+## Production (plus tard)
+
+- Héberger avec HTTPS, session sécurisée, CSRF sur les formulaires.
+- Installer `pypdf` (PDF) et `pytesseract` + Tesseract (images) pour l'OCR complet.
+- Brancher un vrai LLM pour le chat (clé API).
+- Sauvegarder `portail.db` et `uploads/` régulièrement.

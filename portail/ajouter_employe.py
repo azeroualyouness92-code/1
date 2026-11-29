@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from app import get_db, hash_password
+from db import get_db, hash_password
 
 
 def main():
@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--poste", default="", help="poste occupé")
     parser.add_argument("--email", default="", help="email professionnel")
     parser.add_argument("--societe", required=True, type=int, help="id de la société (table companies)")
+    parser.add_argument("--role", default="employe", choices=["employe", "responsable", "admin"], help="rôle du compte")
     args = parser.parse_args()
     db = get_db()
     if db.execute("SELECT 1 FROM users WHERE username = ?", (args.username,)).fetchone():
@@ -23,8 +24,8 @@ def main():
         sys.exit("Erreur : aucune société avec l'id " + str(args.societe) + ".")
     salt, digest = hash_password(args.password)
     cursor = db.execute(
-        "INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'employe')",
-        (args.username, salt, digest),
+        "INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, ?)",
+        (args.username, salt, digest, args.role),
     )
     db.execute(
         "INSERT INTO employees (company_id, name, role, email, user_id) VALUES (?, ?, ?, ?, ?)",
@@ -32,7 +33,7 @@ def main():
     )
     db.commit()
     db.close()
-    print("Compte créé pour '" + args.username + "' (employé : " + args.nom + ", société id " + str(args.societe) + ").")
+    print("Compte créé pour '" + args.username + "' (rôle " + args.role + " — employé : " + args.nom + ", société id " + str(args.societe) + ").")
 
 
 if __name__ == "__main__":

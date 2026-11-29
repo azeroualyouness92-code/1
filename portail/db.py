@@ -1,0 +1,327 @@
+import hashlib
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timedelta
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "portail.db")
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+SCHEMA_VERSION = 2
+
+STATUTS_TACHES = ["À faire", "En cours", "Terminé"]
+STATUTS_FACTURES = ["brouillon", "à venir", "émise", "payée", "impayée"]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'employe'
+);
+CREATE TABLE IF NOT EXISTS companies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    secteur TEXT NOT NULL DEFAULT '',
+    ville TEXT NOT NULL DEFAULT '',
+    ice TEXT NOT NULL DEFAULT '',
+    is_mother INTEGER NOT NULL DEFAULT 0,
+    objectif_ca REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS employees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    email TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS clients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    contact TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS objectives (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    label TEXT NOT NULL,
+    target REAL NOT NULL DEFAULT 0,
+    deadline TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    objective_id INTEGER REFERENCES objectives(id),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'À faire',
+    due_date TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    type TEXT NOT NULL DEFAULT 'recue',
+    numero TEXT NOT NULL DEFAULT '',
+    date TEXT NOT NULL DEFAULT '',
+    echeance TEXT NOT NULL DEFAULT '',
+    fournisseur TEXT NOT NULL DEFAULT '',
+    prestation TEXT NOT NULL DEFAULT '',
+    ht REAL NOT NULL DEFAULT 0,
+    tva REAL NOT NULL DEFAULT 0,
+    ttc REAL NOT NULL DEFAULT 0,
+    statut TEXT NOT NULL DEFAULT 'brouillon',
+    document_id INTEGER REFERENCES documents(id),
+    ocr_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kpi_monthly (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER NOT NULL REFERENCES companies(id),
+    month TEXT NOT NULL,
+    ca REAL NOT NULL DEFAULT 0,
+    depenses REAL NOT NULL DEFAULT 0,
+    tasks_total INTEGER NOT NULL DEFAULT 0,
+    tasks_done INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(company_id, month)
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id INTEGER REFERENCES companies(id),
+    name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT NOT NULL DEFAULT '',
+    uploaded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL
+);
+"""
+
+ALL_TABLES = ["sessions", "invoices", "kpi_monthly", "documents", "tasks", "objectives", "clients", "employees", "companies", "users", "meta"]
+
+
+def get_db():
+    db = sqlite3.connect(DB_PATH)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+
+def hash_password(password, salt=None):
+    if salt is None:
+        salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 100_000)
+    return salt, digest.hex()
+
+
+def verify_password(password, salt, expected):
+    _, digest = hash_password(password, salt)
+    return secrets.compare_digest(digest, expected)
+
+
+def day_offset(days):
+    return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def month_str(offset=0):
+    d = datetime.now()
+    y, m = d.year, d.month + offset
+    while m <= 0:
+        m += 12
+        y -= 1
+    while m > 12:
+        m -= 12
+        y += 1
+    return "%04d-%02d" % (y, m)
+
+
+def month_label(m):
+    y, mm = m.split("-")
+    return "%s/%s" % (mm, y)
+
+
+def init_db():
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    db = get_db()
+    db.executescript(SCHEMA)
+    row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    version = int(row["value"]) if row else 0
+    if version < SCHEMA_VERSION:
+        db.execute("PRAGMA foreign_keys = OFF")
+        for table in ALL_TABLES:
+            db.execute("DROP TABLE IF EXISTS " + table)
+        db.executescript(SCHEMA)
+        db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+        seed(db)
+        db.commit()
+    db.close()
+
+
+FILIALES = [
+    ("AZER Travaux", "BTP & construction", "Casablanca", 900000),
+    ("AZER Digital", "Digital & IT", "Rabat", 750000),
+    ("AZER Logistique", "Logistique", "Tanger", 800000),
+    ("AZER Immobilier", "Immobilier", "Marrakech", 650000),
+    ("AZER RH & Formation", "Ressources humaines", "Fès", 400000),
+    ("AZER Import-Export", "Import / Export", "Casablanca", 1000000),
+    ("AZER Agroalimentaire", "Agroalimentaire", "Agadir", 550000),
+    ("AZER Énergie", "Énergies renouvelables", "Oujda", 600000),
+    ("AZER Santé", "Santé & bien-être", "Kénitra", 450000),
+    ("AZER Éducation", "Éducation & e-learning", "Salé", 350000),
+    ("AZER Restauration", "Restauration", "Rabat", 300000),
+    ("AZER Transport", "Transport", "Tanger", 500000),
+    ("AZER Marketing", "Marketing & communication", "Casablanca", 420000),
+    ("AZER Sécurité", "Sécurité & gardiennage", "Marrakech", 380000),
+]
+
+EMP_PRENOMS = ["Youssef Alaoui", "Sara Bennis", "Omar Fassi", "Lina Chraibi", "Karim Haddad", "Nadia Benali", "Anas Tazi", "Salma Idrissi", "Reda Mansouri", "Imane Zahra", "Mehdi Kettani", "Houda Berrada", "Amine Saidi", "Noura El Fassi", "Walid Amrani"]
+EMP_POSTES = ["Directeur", "Chef de projet", "Commercial", "Comptable", "Technicien", "Designer"]
+CLIENT_POOL = ["Atlas Holding SARL", "Medina Retail SA", "Sahara Foods SARL", "TechNova Maroc", "Atlas Immobilier", "GreenEnergy SARL", "PharmaPlus", "CityTrans SA", "AgriSud Coop", "EduTech Academy", "Royal Catering", "LogiPro SARL", "Buzz Media", "SecureNet SARL"]
+FOURNISSEURS = ["ATLAS BUREAUTIQUE SARL", "INWI Business", "Maroc Telecom Entreprises", "OCP Fournitures", "SNTL Transport", "RAM Cargo", "Wafa Assurance", "AXA Assurances Maroc", "TotalEnergies Maroc", "Managem Supply"]
+TASK_POOL = [
+    ("Préparer le rapport mensuel", "Rapport d'activité pour la société mère"),
+    ("Relancer le client en retard", "Facture impayée depuis plus de 30 jours"),
+    ("Préparer la réunion commerciale", "Présentation des objectifs du trimestre"),
+    ("Mettre à jour le catalogue produits", "Nouveau tarif 2026"),
+    ("Contrôler les stocks", "Inventaire mensuel"),
+    ("Finaliser le contrat fournisseur", "Négociation des conditions 2026"),
+    ("Préparer l'audit interne", "Dossier pour le commissaire aux comptes"),
+    ("Recruter 2 profils", "Fiches de poste à valider"),
+]
+
+
+def seed(db):
+    salt, digest = hash_password("admin123")
+    db.execute("INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'admin')", ("admin", salt, digest))
+    db.execute(
+        "INSERT INTO companies (name, secteur, ville, ice, is_mother, objectif_ca) VALUES (?, ?, ?, ?, 1, ?)",
+        ("AZER ADVISERS (Société mère)", "Conseil de gestion & accompagnement", "Kénitra", "003378527000026", 2000000),
+    )
+    for name, secteur, ville, obj in FILIALES:
+        db.execute("INSERT INTO companies (name, secteur, ville, ice, is_mother, objectif_ca) VALUES (?, ?, ?, '', 0, ?)", (name, secteur, ville, obj))
+    employee_ids = {}
+    for cid in range(2, 16):
+        for k in range(2):
+            idx = (cid - 2) * 2 + k
+            db.execute(
+                "INSERT INTO employees (company_id, name, role, email, user_id) VALUES (?, ?, ?, ?, NULL)",
+                (cid, EMP_PRENOMS[idx % len(EMP_PRENOMS)], EMP_POSTES[(cid + k) % len(EMP_POSTES)], "contact@%s.ma" % FILIALES[cid - 2][0].split()[-1].lower()),
+            )
+            employee_ids[(cid, k)] = db.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
+    for username, password, cid in (("resp_travaux", "Travaux2025!", 2), ("resp_digital", "Digital2025!", 3)):
+        salt, digest = hash_password(password)
+        cur = db.execute("INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'responsable')", (username, salt, digest))
+        db.execute("UPDATE employees SET user_id = ? WHERE company_id = ? AND id = ?", (cur.lastrowid, cid, employee_ids[(cid, 0)]))
+    for cid in range(2, 16):
+        for k in range(2):
+            db.execute(
+                "INSERT INTO clients (company_id, name, contact, email, phone) VALUES (?, ?, ?, ?, ?)",
+                (cid, CLIENT_POOL[(cid * 2 + k) % len(CLIENT_POOL)], "M. Contact", "contact@client.ma", "+212 6 00 00 00 00"),
+            )
+    obj_ids = {}
+    for cid in range(2, 16):
+        company = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
+        cur = db.execute(
+            "INSERT INTO objectives (company_id, label, target, deadline, created_at) VALUES (?, ?, ?, ?, ?)",
+            (cid, "Objectif CA mensuel", company["objectif_ca"], day_offset(30), day_offset(0)),
+        )
+        obj_ids[cid] = cur.lastrowid
+        if cid % 3 == 0:
+            cur = db.execute(
+                "INSERT INTO objectives (company_id, label, target, deadline, created_at) VALUES (?, ?, ?, ?, ?)",
+                (cid, "Livrer le projet en cours", 10, day_offset(45), day_offset(0)),
+            )
+            obj_ids[(cid, "projet")] = cur.lastrowid
+    today = day_offset(0)
+    for cid in range(2, 16):
+        for k in range(3):
+            title, desc = TASK_POOL[(cid + k) % len(TASK_POOL)]
+            status = STATUTS_TACHES[(cid + k) % 3]
+            due = day_offset((k - 1) * 4 - 1)
+            obj_ref = obj_ids[cid] if k == 0 else (obj_ids.get((cid, "projet")) if (cid % 3 == 0 and k == 1) else None)
+            db.execute(
+                "INSERT INTO tasks (company_id, employee_id, objective_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (cid, employee_ids[(cid, k % 2)], obj_ref, title, desc, status, due, day_offset(-1)),
+            )
+    months = [month_str(-2), month_str(-1), month_str(0)]
+    for cid in range(1, 16):
+        base = 200000 + cid * 37000
+        for i, m in enumerate(months):
+            ca = base + i * 45000 + cid * 1000
+            dep = ca * (0.62 + (cid % 5) * 0.03)
+            db.execute(
+                "INSERT INTO kpi_monthly (company_id, month, ca, depenses, tasks_total, tasks_done) VALUES (?, ?, ?, ?, 3, ?)",
+                (cid, m, ca, dep, 1 + (cid + i) % 3),
+            )
+    for cid in range(2, 16):
+        for k in range(2):
+            f = FOURNISSEURS[(cid + k) % len(FOURNISSEURS)]
+            ht = 5000 + cid * 700 + k * 1300
+            tva = round(ht * 0.20, 2)
+            statut = "impayée" if (cid == 4 and k == 1) else "payée"
+            echeance = day_offset(-5) if statut == "impayée" else day_offset(10)
+            db.execute(
+                "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'recue', ?, ?, ?, ?, 'Fourniture / prestation', ?, ?, ?, ?, NULL, '', ?)",
+                (cid, "F-2025-%04d" % (cid * 10 + k), day_offset(-20 + k * 8), echeance, f, ht, tva, round(ht + tva, 2), statut, day_offset(-20 + k * 8)),
+            )
+        ht = 25000 + cid * 500
+        tva = round(ht * 0.20, 2)
+        db.execute(
+            "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'emise', ?, ?, ?, 'AZER ADVISERS (mère)', ?, ?, ?, ?, 'payée', NULL, '', ?)",
+            (cid, "AZ-%s-%03d" % (month_str(-1), cid), day_offset(-25), day_offset(5), "Prestation de conseil & accompagnement — %s" % month_label(month_str(-1)), ht, tva, round(ht + tva, 2), day_offset(-25)),
+        )
+        ht = 18000 + cid * 300
+        tva = round(ht * 0.20, 2)
+        db.execute(
+            "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'emise', ?, ?, ?, 'AZER ADVISERS (mère)', ?, ?, ?, ?, 'impayée', NULL, '', ?)",
+            (cid, "AZ-%s-%03d" % (month_str(0), cid), day_offset(-3), day_offset(27), "Prestation de conseil & accompagnement — %s" % month_label(month_str(0)), ht, tva, round(ht + tva, 2), day_offset(-3)),
+        )
+        db.execute(
+            "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'emise', ?, '', ?, 'AZER ADVISERS (mère)', ?, 20000, 0, ?, 'à venir', NULL, '', ?)",
+            (cid, "AZ-%s-%03d" % (month_str(1), cid), day_offset(25), "Prestation de conseil & accompagnement — %s (prévue)" % month_label(month_str(1)), 20000.0, today),
+        )
+    db.execute(
+        "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (2, 'emise', 'AZ-PONCT-001', ?, ?, 'AZER ADVISERS (mère)', 'Audit ponctuel — accompagnement Q3', 45000, 9000, 54000, 'émise', NULL, '', ?)",
+        (day_offset(-8), day_offset(22), day_offset(-8)),
+    )
+    from ocr import make_demo_invoice_pdf, INVOICE_SAMPLE_TEXT
+
+    demo_pdf = os.path.join(UPLOAD_DIR, "demo_facture_atlas.pdf")
+    make_demo_invoice_pdf(demo_pdf)
+    with open(demo_pdf, "rb") as fh:
+        demo_size = len(fh.read())
+    cur = db.execute(
+        "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (2, ?, 'demo_facture_atlas.pdf', 'application/pdf', ?, 'admin', ?)",
+        ("Facture_ATLAS_2025-0147.pdf", demo_size, day_offset(-10)),
+    )
+    doc_id = cur.lastrowid
+    db.execute(
+        "UPDATE invoices SET document_id = ?, ocr_text = ? WHERE company_id = 2 AND type = 'recue' AND numero = 'F-2025-0020'",
+        (doc_id, INVOICE_SAMPLE_TEXT),
+    )
+    for name, content in (
+        ("Contrat-cadre-groupe.txt", "Contrat cadre AZER ADVISERS — prestations de conseil et d'accompagnement facturées aux filiales (démo).\n"),
+        ("Procedure-interne.txt", "Procédure interne : saisie des KPI mensuels, import des factures (OCR), suivi des objectifs (démo).\n"),
+    ):
+        stored = "demo_" + name
+        with open(os.path.join(UPLOAD_DIR, stored), "w", encoding="utf-8") as fh:
+            fh.write(content)
+        db.execute(
+            "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (NULL, ?, ?, 'text/plain', ?, 'admin', ?)",
+            (name, stored, len(content.encode("utf-8")), day_offset(-5)),
+        )
