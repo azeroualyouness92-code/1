@@ -28,6 +28,10 @@ Aucune dépendance à installer : uniquement la bibliothèque standard de Python
 - Page par société : liste de ses employés (poste, email, tâches en cours) et détail de leur travail.
 - Données dans `portail.db` (SQLite), créées automatiquement avec des données de démonstration au premier lancement.
 
+## Design
+
+L'interface s'inspire du template Framer « ConsultTitans » (consulting) : navigation fixe, bandeau hero avec gros titre et boutons d'action, cartes statistiques, pastilles de statut, grille de sociétés, formulaire en carte, pied de page. Palette crème / encre / accent lime.
+
 ## Créer un compte pour un nouvel employé
 
 Deux façons :
