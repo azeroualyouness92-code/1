@@ -17,39 +17,94 @@ SESSION_DURATION = 8 * 3600
 STATUTS = ["À faire", "En cours", "Terminé"]
 
 CSS = """
+:root {
+  --bg: #f6f4ef;
+  --surface: #ffffff;
+  --ink: #14171c;
+  --muted: #6f6a5e;
+  --border: #e8e4d9;
+  --accent: #c9f24b;
+  --green: #177a4c;
+  --blue: #1d4ed8;
+  --amber: #92600a;
+}
 * { box-sizing: border-box; }
-body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #f4f6f8; color: #1c2733; }
-header { display: flex; justify-content: space-between; align-items: center; background: #12314e; color: #fff; padding: 12px 24px; }
-.brand { font-weight: 700; font-size: 18px; }
-header .btn { background: #1f4a75; }
-main { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
-h1 { font-size: 22px; margin: 8px 0 16px; }
-h2 { font-size: 16px; margin: 0 0 12px; }
-.panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; }
+body { margin: 0; font-family: Inter, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+h1 { font-size: 44px; line-height: 1.05; letter-spacing: -0.03em; margin: 16px 0 14px; font-weight: 700; }
+h2 { font-size: 20px; letter-spacing: -0.01em; margin: 0; font-weight: 650; }
+a { color: inherit; }
+.nav { position: sticky; top: 0; z-index: 10; background: rgba(246,244,239,.85); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+.nav-in { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; font-size: 16px; letter-spacing: -0.01em; }
+.logo-mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: var(--ink); color: var(--accent); font-size: 12px; font-weight: 800; }
+.nav-links { display: flex; gap: 22px; }
+.nav-links a { text-decoration: none; color: var(--muted); font-size: 14px; font-weight: 500; }
+.nav-links a:hover { color: var(--ink); }
+.nav-right { display: flex; align-items: center; gap: 10px; }
+.user { font-size: 13px; color: var(--muted); margin-right: 4px; }
+.btn { display: inline-block; padding: 10px 18px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid transparent; font-family: inherit; }
+.btn-primary { background: var(--ink); color: #fff; }
+.btn-primary:hover { background: #000; }
+.btn-ghost { background: transparent; border-color: var(--border); color: var(--ink); }
+.btn-ghost:hover { border-color: var(--ink); }
+.btn-block { width: 100%; }
+.hero { padding: 72px 0 40px; }
+.eyebrow { display: inline-block; background: var(--accent); color: var(--ink); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; padding: 6px 14px; border-radius: 999px; }
+.sub { font-size: 17px; color: var(--muted); max-width: 580px; line-height: 1.6; margin: 0; }
+.hero-actions { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 8px 0 28px; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+.stat .num { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; }
+.stat .lbl { color: var(--muted); font-size: 13px; margin-top: 4px; font-weight: 500; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 24px; margin-bottom: 28px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+section#societes { margin-bottom: 40px; }
+.filters { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
+select, input { padding: 10px 14px; border: 1px solid var(--border); border-radius: 999px; font-size: 14px; background: var(--surface); font-family: inherit; color: var(--ink); }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #edf1f5; vertical-align: top; }
-th { color: #5b6b7b; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
-.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
-.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }
-.num { font-size: 26px; font-weight: 700; }
-.lbl { color: #5b6b7b; font-size: 13px; }
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.company { display: block; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; text-decoration: none; color: inherit; }
-.company:hover { border-color: #12314e; }
-.cname { font-weight: 600; margin-bottom: 4px; }
-.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.todo { background: #fff3cd; color: #8a6d00; }
-.doing { background: #d6e9ff; color: #0b4fa0; }
-.done { background: #d9f2e3; color: #146c43; }
-.filters { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
-select, input { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; background: #fff; }
-button, .btn { padding: 8px 14px; border: none; border-radius: 6px; background: #12314e; color: #fff; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block; }
-.muted { color: #6b7a89; font-size: 13px; }
-.error { color: #b00020; background: #fdecec; border: 1px solid #f5c2c7; padding: 8px 12px; border-radius: 6px; }
-.login-card { max-width: 360px; margin: 80px auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; }
-.login-card h1 { margin-top: 0; }
-.login-card form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
-.login-card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #41505f; }
+th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 700; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+td { padding: 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tbody tr:hover { background: #faf9f4; }
+tbody tr:last-child td { border-bottom: none; }
+.badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.todo { background: #f7ecd2; color: var(--amber); }
+.doing { background: #e2e9fd; color: var(--blue); }
+.done { background: #dcf2e3; color: var(--green); }
+.muted { color: var(--muted); font-size: 13px; }
+.error { color: #b42318; background: #fdecea; border: 1px solid #f5c6c0; padding: 10px 14px; border-radius: 12px; font-size: 14px; }
+.companies { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.company { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; text-decoration: none; transition: transform .12s ease, border-color .12s ease; }
+.company:hover { border-color: var(--ink); transform: translateY(-2px); }
+.company .cname { font-weight: 650; font-size: 16px; margin-bottom: 4px; letter-spacing: -0.01em; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.chip { background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.footer { border-top: 1px solid var(--border); margin-top: 48px; padding: 24px 0 40px; color: var(--muted); font-size: 13px; }
+.login-wrap { min-height: calc(100vh - 140px); display: flex; align-items: center; }
+.login-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; width: 100%; padding: 48px 0; }
+.login-hero h1 { font-size: 40px; }
+.ticks { list-style: none; padding: 0; margin: 22px 0 0; display: flex; flex-direction: column; gap: 10px; color: var(--muted); font-size: 15px; }
+.ticks li::before { content: "✓"; color: var(--green); font-weight: 800; margin-right: 10px; }
+.login-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 32px; box-shadow: 0 20px 50px rgba(20,23,28,.06); }
+.login-card form { display: flex; flex-direction: column; gap: 14px; }
+.login-card label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.login-card input { border-radius: 12px; }
+.emp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 28px; }
+.emp { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; }
+.emp .ename { font-weight: 650; font-size: 15px; }
+.emp .erole { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.emp .email { color: var(--muted); font-size: 13px; margin-top: 8px; word-break: break-all; }
+.form-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 28px; max-width: 560px; }
+.form-card form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.form-card label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.form-card input, .form-card select { border-radius: 12px; }
+@media (max-width: 900px) {
+  .stats, .companies, .emp-grid { grid-template-columns: repeat(2, 1fr); }
+  .login-grid { grid-template-columns: 1fr; gap: 24px; }
+  h1 { font-size: 32px; }
+  .nav-links { display: none; }
+}
 """
 
 
@@ -167,32 +222,45 @@ def page(title, body, user=None):
     if user is not None:
         add = ""
         if user["role"] == "admin":
-            add = '<a class="btn" style="margin-right:8px" href="/compte/nouveau">Ajouter un employé</a>'
+            add = '<a class="btn btn-primary" href="/compte/nouveau">+ Ajouter un employé</a>'
         nav = (
-            '<header><div class="brand">Portail Groupe</div>'
-            '<div><span style="margin-right:12px">' + esc(user["username"]) + "</span>" + add
-            + '<a class="btn" href="/logout">Se déconnecter</a></div></header>'
+            '<nav class="nav"><div class="wrap nav-in">'
+            '<a class="logo" href="/"><span class="logo-mark">PG</span>Portail Groupe</a>'
+            '<div class="nav-links"><a href="/">Tableau de bord</a><a href="/#societes">Sociétés</a></div>'
+            '<div class="nav-right"><span class="user">' + esc(user["username"]) + "</span>" + add
+            + '<a class="btn btn-ghost" href="/logout">Se déconnecter</a></div>'
+            "</div></nav>"
         )
+    footer = '<footer class="footer"><div class="wrap">Portail Groupe — suivi interne des sociétés et des employés · prototype</div></footer>'
     return (
         "<!DOCTYPE html>\n"
         '<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         "<title>" + esc(title) + " - Portail Groupe</title>\n"
-        "<style>" + CSS + "</style>\n</head>\n<body>\n" + nav + "\n<main>\n" + body + "\n</main>\n</body>\n</html>"
+        "<style>" + CSS + "</style>\n</head>\n<body>\n" + nav + "\n" + body + "\n" + footer + "\n</body>\n</html>"
     )
 
 
 def login_html(error=""):
     err = '<p class="error">' + esc(error) + "</p>" if error else ""
     body = (
-        '<div class="login-card"><h1>Portail Groupe</h1>'
-        '<p class="muted">Connectez-vous pour voir l\'activité de vos sociétés et de vos employés.</p>'
-        + err
-        + '<form method="post" action="/login">'
+        '<main class="wrap login-wrap"><div class="login-grid">'
+        '<div class="login-hero">'
+        '<span class="eyebrow">Portail Groupe</span>'
+        "<h1>Connectez-vous pour piloter toutes vos sociétés.</h1>"
+        '<p class="sub">Un seul tableau de bord pour voir le travail de chaque société et de chaque employé : tâches, statuts, échéances.</p>'
+        '<ul class="ticks">'
+        "<li>Suivi des tâches en temps réel</li>"
+        "<li>Filtres par société, employé et statut</li>"
+        "<li>Compte dédié pour chaque employé</li>"
+        "</ul>"
+        "</div>"
+        '<div class="login-card">' + err
+        + '<form method="post" action="/login"><h2>Connexion</h2>'
         '<label>Nom d\'utilisateur<input type="text" name="username" required autofocus></label>'
         '<label>Mot de passe<input type="password" name="password" required></label>'
-        "<button type=\"submit\">Se connecter</button>"
-        "</form></div>"
+        '<button class="btn btn-primary btn-block" type="submit">Se connecter</button>'
+        "</form></div></div></main>"
     )
     return page("Connexion", body)
 
@@ -232,8 +300,8 @@ def filter_form(companies, employees, societe, employe, statut):
         '<select name="societe">' + opts(companies, "Toutes les sociétés", societe) + "</select>"
         '<select name="employe">' + opts(employees, "Tous les employés", employe) + "</select>"
         '<select name="statut">' + "".join(stat_opts) + "</select>"
-        '<button type="submit">Filtrer</button>'
-        '<a class="btn" href="/">Réinitialiser</a>'
+        '<button class="btn btn-primary" type="submit">Filtrer</button>'
+        '<a class="btn btn-ghost" href="/">Réinitialiser</a>'
         "</form>"
     )
 
@@ -243,7 +311,9 @@ def company_card(c, stats):
     return (
         '<a class="company" href="/societe?id=' + str(c["id"]) + '">'
         '<div class="cname">' + esc(c["name"]) + "</div>"
-        '<div class="muted">' + str(n_emp) + " employés · " + str(n_tasks) + " tâches · " + str(n_done) + " terminées</div></a>"
+        '<div class="chips"><span class="chip">' + str(n_emp) + " employés</span>"
+        '<span class="chip">' + str(n_tasks) + " tâches</span>"
+        '<span class="chip">' + str(n_done) + " terminées</span></div></a>"
     )
 
 
@@ -256,11 +326,11 @@ def dashboard_html(user, companies, employees, tasks, societe, employe, statut):
     ]
     done = sum(1 for t in tasks if t["status"] == "Terminé")
     cards = (
-        '<div class="cards">'
-        '<div class="card"><div class="num">' + str(len(companies)) + '</div><div class="lbl">Sociétés</div></div>'
-        '<div class="card"><div class="num">' + str(len(employees)) + '</div><div class="lbl">Employés</div></div>'
-        '<div class="card"><div class="num">' + str(len(tasks)) + '</div><div class="lbl">Tâches suivies</div></div>'
-        '<div class="card"><div class="num">' + str(done) + '</div><div class="lbl">Tâches terminées</div></div>'
+        '<div class="stats">'
+        '<div class="stat"><div class="num">' + str(len(companies)) + '</div><div class="lbl">Sociétés</div></div>'
+        '<div class="stat"><div class="num">' + str(len(employees)) + '</div><div class="lbl">Employés</div></div>'
+        '<div class="stat"><div class="num">' + str(len(tasks)) + '</div><div class="lbl">Tâches suivies</div></div>'
+        '<div class="stat"><div class="num">' + str(done) + '</div><div class="lbl">Tâches terminées</div></div>'
         "</div>"
     )
     form = filter_form(companies, employees, societe, employe, statut)
@@ -275,24 +345,38 @@ def dashboard_html(user, companies, employees, tasks, societe, employe, statut):
         stats[c["id"]] = (len(emps), len(tks), sum(1 for t in tks if t["status"] == "Terminé"))
     grid = "".join(company_card(c, stats[c["id"]]) for c in companies)
     body = (
-        "<h1>Tableau de bord</h1>" + cards
-        + '<section class="panel"><h2>Activité de toutes les sociétés</h2>' + form
+        '<main class="wrap">'
+        '<section class="hero">'
+        '<span class="eyebrow">Tableau de bord</span>'
+        "<h1>Tout le travail de vos sociétés,<br>en un seul endroit.</h1>"
+        '<p class="sub">Suivez les tâches de chaque société et de chaque employé : statut, échéance et dernière mise à jour.</p>'
+        '<div class="hero-actions">'
+        '<a class="btn btn-primary" href="#societes">Voir les sociétés</a>'
+        '<a class="btn btn-ghost" href="#activite">Voir l\'activité</a>'
+        "</div></section>"
+        + cards
+        + '<section class="panel" id="activite"><div class="panel-head"><h2>Activité de toutes les sociétés</h2></div>' + form
         + "<table><thead><tr><th>Société</th><th>Employé</th><th>Tâche</th><th>Statut</th><th>Échéance</th><th>Dernière mise à jour</th></tr></thead>"
         + "<tbody>" + rows + "</tbody></table></section>"
-        + '<section class="panel"><h2>Vos sociétés</h2><div class="grid">' + grid + "</div></section>"
+        + '<section id="societes"><div class="panel-head"><h2>Vos sociétés</h2></div><div class="companies">' + grid + "</div></section>"
+        "</main>"
     )
     return page("Tableau de bord", body, user)
 
 
 def company_html(user, company, employees, tasks):
-    emp_rows = []
+    done = sum(1 for t in tasks if t["status"] == "Terminé")
+    emp_cards = []
     for e in employees:
         open_count = sum(1 for t in tasks if t["employee_id"] == e["id"] and t["status"] != "Terminé")
-        emp_rows.append(
-            "<tr><td>" + esc(e["name"]) + "</td><td>" + esc(e["role"]) + "</td><td>" + esc(e["email"]) + "</td><td>" + str(open_count) + "</td></tr>"
+        emp_cards.append(
+            '<div class="emp"><div class="ename">' + esc(e["name"]) + '</div>'
+            '<div class="erole">' + esc(e["role"]) + '</div>'
+            '<div class="email">' + esc(e["email"]) + '</div>'
+            '<div class="chips"><span class="chip">' + str(open_count) + " tâche(s) en cours</span></div></div>"
         )
-    if not emp_rows:
-        emp_rows = ['<tr><td colspan="4" class="muted">Aucun employé.</td></tr>']
+    if not emp_cards:
+        emp_cards = ['<p class="muted">Aucun employé.</p>']
     task_rows = []
     for t in tasks:
         task_rows.append(
@@ -302,12 +386,20 @@ def company_html(user, company, employees, tasks):
     if not task_rows:
         task_rows = ['<tr><td colspan="5" class="muted">Aucune tâche.</td></tr>']
     body = (
-        '<p><a class="btn" href="/">← Retour au tableau de bord</a></p>'
+        '<main class="wrap">'
+        '<section class="hero">'
+        '<div><a class="btn btn-ghost" href="/">← Tableau de bord</a></div>'
+        '<span class="eyebrow">Société</span>'
         "<h1>" + esc(company["name"]) + "</h1>"
-        + '<section class="panel"><h2>Employés</h2><table><thead><tr><th>Nom</th><th>Poste</th><th>Email</th><th>Tâches en cours</th></tr></thead><tbody>'
-        + "".join(emp_rows) + "</tbody></table></section>"
-        + '<section class="panel"><h2>Travail effectué</h2><table><thead><tr><th>Employé</th><th>Tâche</th><th>Statut</th><th>Échéance</th><th>Dernière mise à jour</th></tr></thead><tbody>'
+        '<div class="chips"><span class="chip">' + str(len(employees)) + " employés</span>"
+        '<span class="chip">' + str(len(tasks)) + " tâches</span>"
+        '<span class="chip">' + str(done) + " terminées</span></div>"
+        "</section>"
+        '<div class="panel-head"><h2>Employés</h2></div>'
+        '<div class="emp-grid">' + "".join(emp_cards) + "</div>"
+        + '<section class="panel"><div class="panel-head"><h2>Travail effectué</h2></div><table><thead><tr><th>Employé</th><th>Tâche</th><th>Statut</th><th>Échéance</th><th>Dernière mise à jour</th></tr></thead><tbody>'
         + "".join(task_rows) + "</tbody></table></section>"
+        "</main>"
     )
     return page(company["name"], body, user)
 
@@ -323,22 +415,24 @@ def compte_form_html(user, companies, error="", values=None):
     for c in companies:
         selected = " selected" if str(c["id"]) == values.get("societe", [""])[0] else ""
         options.append('<option value="' + str(c["id"]) + '"' + selected + ">" + esc(c["name"]) + "</option>")
-    label_style = ' style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:#41505f"'
     body = (
-        '<p><a class="btn" href="/">← Retour au tableau de bord</a></p>'
+        '<main class="wrap">'
+        '<section class="hero" style="padding:48px 0 24px">'
+        '<span class="eyebrow">Administration</span>'
         "<h1>Ajouter un employé</h1>"
-        '<section class="panel" style="max-width:520px">'
-        '<p class="muted">Crée la fiche employé et son compte de connexion (rôle : employé). Le mot de passe est stocké haché, jamais en clair.</p>'
-        + err
-        + '<form method="post" action="/compte/nouveau" style="display:flex;flex-direction:column;gap:12px">'
-        "<label" + label_style + '>Société *<select name="societe">' + "".join(options) + "</select></label>"
-        '<label' + label_style + '>Nom complet *<input type="text" name="nom" value="' + val("nom") + '" required></label>'
-        '<label' + label_style + '>Poste<input type="text" name="poste" value="' + val("poste") + '"></label>'
-        '<label' + label_style + '>Email<input type="email" name="email" value="' + val("email") + '"></label>'
-        '<label' + label_style + ">Nom d'utilisateur *<input type=\"text\" name=\"username\" value=\"" + val("username") + '" required></label>'
-        '<label' + label_style + '>Mot de passe *<input type="password" name="password" required></label>'
-        '<button type="submit">Créer le compte</button>'
-        "</form></section>"
+        '<p class="sub">Crée la fiche employé et son compte de connexion (rôle : employé). Le mot de passe est stocké haché, jamais en clair.</p>'
+        '<div style="margin-top:18px"><a class="btn btn-ghost" href="/">← Tableau de bord</a></div>'
+        "</section>"
+        '<div class="form-card">' + err
+        + '<form method="post" action="/compte/nouveau">'
+        '<label>Société *<select name="societe">' + "".join(options) + "</select></label>"
+        '<label>Nom complet *<input type="text" name="nom" value="' + val("nom") + '" required></label>'
+        '<label>Poste<input type="text" name="poste" value="' + val("poste") + '"></label>'
+        '<label>Email<input type="email" name="email" value="' + val("email") + '"></label>'
+        '<label>Nom d\'utilisateur *<input type="text" name="username" value="' + val("username") + '" required></label>'
+        '<label>Mot de passe *<input type="password" name="password" required></label>'
+        '<button class="btn btn-primary btn-block" type="submit">Créer le compte</button>'
+        "</form></div></main>"
     )
     return page("Ajouter un employé", body, user)
 
@@ -406,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.render_company(user, query)
         if path == "/compte/nouveau":
             return self.render_new_account(user)
-        self.send_html(page("Introuvable", "<h1>Page introuvable</h1>", user), status=404)
+        self.send_html(page("Introuvable", '<main class="wrap"><section class="hero"><h1>Page introuvable</h1></section></main>', user), status=404)
 
     def do_POST(self):
         parsed = urlparse(self.path)
@@ -417,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
             if user is None:
                 return self.redirect("/login")
             if user["role"] != "admin":
-                return self.send_html(page("Interdit", "<h1>Réservé à l'administrateur</h1>", user), status=403)
+                return self.send_html(page("Interdit", '<main class="wrap"><section class="hero"><h1>Réservé à l\'administrateur</h1></section></main>', user), status=403)
             return self.create_account(user, body)
         if parsed.path != "/login":
             return self.redirect("/login")
@@ -460,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
         company = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
         if company is None:
             db.close()
-            return self.send_html(page("Introuvable", "<h1>Société introuvable</h1>", user), status=404)
+            return self.send_html(page("Introuvable", '<main class="wrap"><section class="hero"><h1>Société introuvable</h1></section></main>', user), status=404)
         employees = db.execute("SELECT * FROM employees WHERE company_id = ? ORDER BY name", (cid,)).fetchall()
         tasks = db.execute(
             "SELECT t.*, e.name AS employee_name FROM tasks t JOIN employees e ON e.id = t.employee_id "
@@ -472,7 +566,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def render_new_account(self, user):
         if user["role"] != "admin":
-            return self.send_html(page("Interdit", "<h1>Réservé à l'administrateur</h1>", user), status=403)
+            return self.send_html(page("Interdit", '<main class="wrap"><section class="hero"><h1>Réservé à l\'administrateur</h1></section></main>', user), status=403)
         db = get_db()
         companies = db.execute("SELECT * FROM companies ORDER BY name").fetchall()
         db.close()
