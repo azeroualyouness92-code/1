@@ -292,7 +292,6 @@ def init_db():
         if "categorie" not in cols:
             db.execute("ALTER TABLE documents ADD COLUMN categorie TEXT NOT NULL DEFAULT ''")
         db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '4')")
-        seed_missions_demo(db)
         db.commit()
     from compta import rebuild_from_invoices, seed_accounts
 
@@ -337,8 +336,20 @@ TASK_POOL = [
 
 
 def seed(db):
+    """Plateforme VIERGE : seul le compte admin existe au démarrage.
+    L'utilisateur ajoute ses sociétés une par une (formulaire du tableau de bord).
+    Les données de démonstration restent disponibles via seed_demo() (tests)."""
     salt, digest = hash_password("admin123")
     db.execute("INSERT INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'admin')", ("admin", salt, digest))
+
+
+def seed_demo(db):
+    """Données de démonstration (NON chargées au démarrage) — utilisée par les tests.
+    Ne fait rien si des sociétés existent déjà (sécurité : jamais sur une vraie base)."""
+    if db.execute("SELECT COUNT(*) AS n FROM companies").fetchone()["n"]:
+        return
+    salt, digest = hash_password("admin123")
+    db.execute("INSERT OR IGNORE INTO users (username, salt, password_hash, role) VALUES (?, ?, ?, 'admin')", ("admin", salt, digest))
     db.execute(
         "INSERT INTO companies (name, secteur, ville, ice, is_mother, objectif_ca) VALUES (?, ?, ?, ?, 1, ?)",
         ("AZER ADVISERS (Société mère)", "Conseil de gestion & accompagnement", "Kénitra", "003378527000026", 2000000),

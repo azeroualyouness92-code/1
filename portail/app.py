@@ -387,9 +387,10 @@ class Handler(BaseHTTPRequestHandler):
         if not name:
             return self.redirect("/")
         db = get_db()
+        is_mother = 1 if not db.execute("SELECT 1 FROM companies LIMIT 1").fetchone() else 0
         db.execute(
-            "INSERT INTO companies (name, secteur, ville, ice, is_mother, objectif_ca) VALUES (?, ?, ?, ?, 0, ?)",
-            (name, body.get("secteur", [""])[0].strip(), body.get("ville", [""])[0].strip(), body.get("ice", [""])[0].strip(), to_float(body.get("objectif_ca", ["0"])[0])),
+            "INSERT INTO companies (name, secteur, ville, ice, is_mother, objectif_ca) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, body.get("secteur", [""])[0].strip(), body.get("ville", [""])[0].strip(), body.get("ice", [""])[0].strip(), is_mother, to_float(body.get("objectif_ca", ["0"])[0])),
         )
         db.commit()
         db.close()
@@ -838,6 +839,9 @@ class Handler(BaseHTTPRequestHandler):
     def render_dashboard(self, user):
         db = get_db()
         companies = db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall()
+        if not companies:
+            db.close()
+            return self.send_html(views.start_html(user))
         recos = chatbot.recommendations(db, None)
         db.close()
         totals, rows, chart_benef, donut, chart_line, alerts = self.dashboard_ctx(companies)
