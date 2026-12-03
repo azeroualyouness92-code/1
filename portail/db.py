@@ -226,6 +226,14 @@ def day_offset(days):
     return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
 
 
+def month_day(offset=0):
+    import calendar as _cal
+    d = datetime.now()
+    ndays = _cal.monthrange(d.year, d.month)[1]
+    day = min(max(1, d.day + offset), ndays)
+    return "%04d-%02d-%02d" % (d.year, d.month, day)
+
+
 def month_str(offset=0):
     d = datetime.now()
     y, m = d.year, d.month + offset
@@ -361,25 +369,25 @@ def seed(db):
         company = db.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
         cur = db.execute(
             "INSERT INTO objectives (company_id, label, target, deadline, created_at) VALUES (?, ?, ?, ?, ?)",
-            (cid, "Objectif CA mensuel", company["objectif_ca"], day_offset(30), day_offset(0)),
+            (cid, "Objectif CA mensuel", company["objectif_ca"], month_day(30), month_day(0)),
         )
         obj_ids[cid] = cur.lastrowid
         if cid % 3 == 0:
             cur = db.execute(
                 "INSERT INTO objectives (company_id, label, target, deadline, created_at) VALUES (?, ?, ?, ?, ?)",
-                (cid, "Livrer le projet en cours", 10, day_offset(45), day_offset(0)),
+                (cid, "Livrer le projet en cours", 10, month_day(45), month_day(0)),
             )
             obj_ids[(cid, "projet")] = cur.lastrowid
-    today = day_offset(0)
+    today = month_day(0)
     for cid in range(2, 16):
         for k in range(3):
             title, desc = TASK_POOL[(cid + k) % len(TASK_POOL)]
             status = STATUTS_TACHES[(cid + k) % 3]
-            due = day_offset((k - 1) * 4 - 1)
+            due = month_day((k - 1) * 4 - 1)
             obj_ref = obj_ids[cid] if k == 0 else (obj_ids.get((cid, "projet")) if (cid % 3 == 0 and k == 1) else None)
             db.execute(
                 "INSERT INTO tasks (company_id, employee_id, objective_id, title, description, status, due_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (cid, employee_ids[(cid, k % 2)], obj_ref, title, desc, status, due, day_offset(-1)),
+                (cid, employee_ids[(cid, k % 2)], obj_ref, title, desc, status, due, month_day(-1)),
             )
     months = [month_str(-2), month_str(-1), month_str(0)]
     for cid in range(1, 16):
@@ -397,30 +405,30 @@ def seed(db):
             ht = 5000 + cid * 700 + k * 1300
             tva = round(ht * 0.20, 2)
             statut = "impayée" if (cid == 4 and k == 1) else "payée"
-            echeance = day_offset(-5) if statut == "impayée" else day_offset(10)
+            echeance = month_day(-5) if statut == "impayée" else month_day(10)
             db.execute(
                 "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'recue', ?, ?, ?, ?, 'Fourniture / prestation', ?, ?, ?, ?, NULL, '', ?)",
-                (cid, "F-2025-%04d" % (cid * 10 + k), day_offset(-20 + k * 8), echeance, f, ht, tva, round(ht + tva, 2), statut, day_offset(-20 + k * 8)),
+                (cid, "F-2025-%04d" % (cid * 10 + k), month_day(-20 + k * 8), echeance, f, ht, tva, round(ht + tva, 2), statut, month_day(-20 + k * 8)),
             )
         ht = 25000 + cid * 500
         tva = round(ht * 0.20, 2)
         db.execute(
             "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'emise', ?, ?, ?, 'AZER ADVISERS (mère)', ?, ?, ?, ?, 'payée', NULL, '', ?)",
-            (cid, "AZ-%s-%03d" % (month_str(-1), cid), day_offset(-25), day_offset(5), "Prestation de conseil & accompagnement — %s" % month_label(month_str(-1)), ht, tva, round(ht + tva, 2), day_offset(-25)),
+            (cid, "AZ-%s-%03d" % (month_str(-1), cid), month_str(-1) + "-10", month_day(5), "Prestation de conseil & accompagnement — %s" % month_label(month_str(-1)), ht, tva, round(ht + tva, 2), month_day(-25)),
         )
         ht = 18000 + cid * 300
         tva = round(ht * 0.20, 2)
         db.execute(
             "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'emise', ?, ?, ?, 'AZER ADVISERS (mère)', ?, ?, ?, ?, 'impayée', NULL, '', ?)",
-            (cid, "AZ-%s-%03d" % (month_str(0), cid), day_offset(-3), day_offset(27), "Prestation de conseil & accompagnement — %s" % month_label(month_str(0)), ht, tva, round(ht + tva, 2), day_offset(-3)),
+            (cid, "AZ-%s-%03d" % (month_str(0), cid), month_day(-3), month_day(27), "Prestation de conseil & accompagnement — %s" % month_label(month_str(0)), ht, tva, round(ht + tva, 2), month_day(-3)),
         )
         db.execute(
             "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (?, 'emise', ?, '', ?, 'AZER ADVISERS (mère)', ?, 20000, 0, ?, 'à venir', NULL, '', ?)",
-            (cid, "AZ-%s-%03d" % (month_str(1), cid), day_offset(25), "Prestation de conseil & accompagnement — %s (prévue)" % month_label(month_str(1)), 20000.0, today),
+            (cid, "AZ-%s-%03d" % (month_str(1), cid), month_str(1) + "-15", "Prestation de conseil & accompagnement — %s (prévue)" % month_label(month_str(1)), 20000.0, today),
         )
     db.execute(
         "INSERT INTO invoices (company_id, type, numero, date, echeance, fournisseur, prestation, ht, tva, ttc, statut, document_id, ocr_text, created_at) VALUES (2, 'emise', 'AZ-PONCT-001', ?, ?, 'AZER ADVISERS (mère)', 'Audit ponctuel — accompagnement Q3', 45000, 9000, 54000, 'émise', NULL, '', ?)",
-        (day_offset(-8), day_offset(22), day_offset(-8)),
+        (month_day(-8), month_day(22), month_day(-8)),
     )
     from ocr import make_demo_invoice_pdf, INVOICE_SAMPLE_TEXT
 
@@ -430,7 +438,7 @@ def seed(db):
         demo_size = len(fh.read())
     cur = db.execute(
         "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (2, ?, 'demo_facture_atlas.pdf', 'application/pdf', ?, 'admin', ?)",
-        ("Facture_ATLAS_2025-0147.pdf", demo_size, day_offset(-10)),
+        ("Facture_ATLAS_2025-0147.pdf", demo_size, month_day(-10)),
     )
     doc_id = cur.lastrowid
     db.execute(
@@ -446,7 +454,7 @@ def seed(db):
             fh.write(content)
         db.execute(
             "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at) VALUES (NULL, ?, ?, 'text/plain', ?, 'admin', ?)",
-            (name, stored, len(content.encode("utf-8")), day_offset(-5)),
+            (name, stored, len(content.encode("utf-8")), month_day(-5)),
         )
     seed_missions_demo(db)
 
@@ -455,13 +463,13 @@ def seed_missions_demo(db):
     if db.execute("SELECT COUNT(*) AS n FROM missions").fetchone()["n"]:
         return
     demo = [
-        (1, "Coordination groupe — bilan mensuel", None, day_offset(-25), day_offset(5), 0, "en cours"),
-        (2, "Accompagnement stratégique Q4", 0, day_offset(-20), day_offset(25), 180000, "en cours"),
-        (2, "Audit interne & procédures", 1, day_offset(-10), day_offset(40), 60000, "en cours"),
-        (3, "Refonte site web & identité", 0, day_offset(-15), day_offset(20), 95000, "en cours"),
-        (3, "Campagne marketing digitale", 1, day_offset(2), day_offset(45), 70000, "préparation"),
-        (4, "Étude logistique Tanger", 0, day_offset(-30), day_offset(10), 120000, "en cours"),
-        (5, "Dossier RH & recrutement", 0, day_offset(-5), day_offset(30), 45000, "préparation"),
+        (1, "Coordination groupe — bilan mensuel", None, month_day(-25), month_day(5), 0, "en cours"),
+        (2, "Accompagnement stratégique Q4", 0, month_day(-20), month_day(25), 180000, "en cours"),
+        (2, "Audit interne & procédures", 1, month_day(-10), month_day(40), 60000, "en cours"),
+        (3, "Refonte site web & identité", 0, month_day(-15), month_day(20), 95000, "en cours"),
+        (3, "Campagne marketing digitale", 1, month_day(2), month_day(45), 70000, "préparation"),
+        (4, "Étude logistique Tanger", 0, month_day(-30), month_day(10), 120000, "en cours"),
+        (5, "Dossier RH & recrutement", 0, month_day(-5), month_day(30), 45000, "préparation"),
     ]
     for cid, title, client_off, d0, d1, budget, statut in demo:
         client_id = None
@@ -470,15 +478,15 @@ def seed_missions_demo(db):
             client_id = row["id"] if row else None
         cur = db.execute(
             "INSERT INTO missions (company_id, client_id, title, description, date_debut, date_fin, budget, statut, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (cid, client_id, title, "Mission de démonstration — à remplacer par vos vraies missions.", d0, d1, budget, statut, day_offset(0)),
+            (cid, client_id, title, "Mission de démonstration — à remplacer par vos vraies missions.", d0, d1, budget, statut, month_day(0)),
         )
         mid = cur.lastrowid
         emp = db.execute("SELECT id FROM employees WHERE company_id = ? ORDER BY id LIMIT 1", (cid,)).fetchone()
         emp_id = emp["id"] if emp else 1
-        for t, due, st in (("Livrable 1 — cadrage", day_offset(-2), "Terminé"), ("Livrable 2 — exécution", day_offset(12), "En cours"), ("Clôture & rapport final", day_offset(24), "À faire")):
+        for t, due, st in (("Livrable 1 — cadrage", month_day(-2), "Terminé"), ("Livrable 2 — exécution", month_day(12), "En cours"), ("Clôture & rapport final", month_day(24), "À faire")):
             db.execute(
                 "INSERT INTO tasks (company_id, employee_id, objective_id, mission_id, title, description, status, due_date, updated_at) VALUES (?, ?, NULL, ?, ?, '', ?, ?, ?)",
-                (cid, emp_id, mid, t, st, due, day_offset(0)),
+                (cid, emp_id, mid, t, st, due, month_day(0)),
             )
     for cid, cat, fname, content in (
         (1, "Statuts", "Statuts_AZER_ADVISERS.txt", "STATUTS — AZER ADVISERS SARL AU, Kénitra (document de démonstration, remplacer par les statuts signés).\n"),
@@ -492,5 +500,5 @@ def seed_missions_demo(db):
             fh.write(content)
         db.execute(
             "INSERT INTO documents (company_id, name, stored_name, mime, size, uploaded_by, uploaded_at, categorie) VALUES (?, ?, ?, 'text/plain; charset=utf-8', ?, 'admin', ?, ?)",
-            (cid, fname, stored, len(content.encode("utf-8")), day_offset(-3), "juridique — " + cat),
+            (cid, fname, stored, len(content.encode("utf-8")), month_day(-3), "juridique — " + cat),
         )
