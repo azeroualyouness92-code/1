@@ -236,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
             if user.get("company_id"):
                 return self.redirect("/societe?id=%d" % user["company_id"])
             return self.send_html(views.simple_message_page("Accès restreint", "Votre compte n'est rattaché à aucune société. Contactez l'administrateur.", user), status=403)
+        if path == "/portail":
+            return self.render_hub(user)
         if path == "/societe":
             return self.render_company(user, query)
         if path == "/calendrier":
@@ -333,6 +335,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.regenerer(user)
         return self.redirect("/")
 
+    def home_target(self, db, row):
+        if row["role"] == "admin":
+            return "/portail"
+        emp = db.execute("SELECT company_id FROM employees WHERE user_id = ?", (row["id"],)).fetchone()
+        return "/societe?id=%d" % emp["company_id"] if emp else "/"
+
     def handle_login(self, body):
         username = body.get("username", [""])[0].strip()
         password = body.get("password", [""])[0]
@@ -345,9 +353,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(views.login_html("Identifiants incorrects."), status=401)
         token = secrets.token_hex(32)
         db.execute("INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)", (token, row["id"], int(time.time())))
+        target = self.home_target(db, row)
         db.commit()
         db.close()
-        self.redirect("/", [("Set-Cookie", "session=" + token + "; HttpOnly; Path=/; SameSite=Lax")])
+        self.redirect(target, [("Set-Cookie", "session=" + token + "; HttpOnly; Path=/; SameSite=Lax")])
 
     def create_account(self, user, body):
         username = body.get("username", [""])[0].strip()
@@ -835,6 +844,26 @@ class Handler(BaseHTTPRequestHandler):
         chart_line = charts.line_chart([("CA groupe (HT)", series, "#14171c")], [month_label(m) for m in months])
         db.close()
         return totals, rows, chart_benef, donut, chart_line, alerts
+
+    def render_hub(self, user):
+        if user["role"] != "admin":
+            cid = user.get("company_id")
+            return self.redirect("/societe?id=%d" % cid if cid else "/login")
+        db = get_db()
+        month = month_str(0)
+        rows = []
+        for c in db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall():
+            ca = compta.ca_mois(db, c["id"], month)
+            open_t = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE company_id = ? AND status != 'Terminé'", (c["id"],)).fetchone()["n"]
+            late = db.execute("SELECT COUNT(*) AS n FROM tasks WHERE company_id = ? AND status != 'Terminé' AND due_date < ?", (c["id"], day_offset(0))).fetchone()["n"]
+            imp = db.execute("SELECT COUNT(*) AS n FROM invoices WHERE company_id = ? AND type = 'emise' AND statut IN ('impayée', 'à venir')", (c["id"],)).fetchone()["n"]
+            missions = db.execute("SELECT COUNT(*) AS n FROM missions WHERE company_id = ? AND statut != 'terminée'", (c["id"],)).fetchone()["n"]
+            docs = db.execute("SELECT COUNT(*) AS n FROM documents WHERE company_id = ?", (c["id"],)).fetchone()["n"]
+            rows.append(dict(c, ca=ca, open_t=open_t, late=late, imp_n=imp, missions=missions, docs=docs))
+        db.close()
+        if not rows:
+            return self.send_html(views.start_html(user))
+        self.send_html(views.hub_html(user, rows))
 
     def render_dashboard(self, user):
         db = get_db()

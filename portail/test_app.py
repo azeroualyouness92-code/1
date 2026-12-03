@@ -437,6 +437,25 @@ def test_start_page_vierge():
     con.close()
 
 
+def test_hub_portail():
+    _tmp_env()
+    con = db.get_db()
+    user = {"id": 1, "username": "admin", "role": "admin", "company_id": None}
+    rows = []
+    for c in con.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall():
+        rows.append(dict(c, ca=1000, open_t=2, late=1, imp_n=1, missions=1, docs=3))
+    h = views.hub_html(user, rows)
+    assert h.count('class="hub-card') == 15, h.count('class="hub-card')
+    assert 'hub-card mother' in h and "Société mère" in h
+    assert h.index("AZER ADVISERS") < h.index("AZER Travaux"), "mère en premier"
+    assert "/societe?id=2" in h
+    nav = views.nav_html(user)
+    assert 'href="/portail"' in nav and "nav-switch" in nav and "Changer de société" in nav
+    nav2 = views.nav_html({"username": "x", "role": "employe", "company_id": 2, "id": 9})
+    assert 'href="/portail"' not in nav2 and "nav-switch" not in nav2
+    con.close()
+
+
 def test_views_compta_render():
     import compta
 

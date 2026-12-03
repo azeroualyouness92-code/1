@@ -13,6 +13,12 @@ python3 app.py
 
 Ouvrir [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
+## v7 — Portail holding à deux niveaux (connexion → société mère → société au choix)
+
+- Après connexion, **l'admin arrive sur `/portail`** : un hub avec une **carte par société** (mère en premier, badge « Société mère », logo, secteur/ville, CA du mois, missions en cours, tâches ouvertes/en retard, factures en attente, documents). Un clic → on entre dans la société (`/societe?id=…`).
+- **Changer de société sans se reconnecter** : lien « 🏢 Portail » dans la nav + **sélecteur rapide** « Changer de société… » (admin) + bouton « 🏢 Changer de société » sur chaque page société.
+- **Responsable/employé** : à la connexion, il arrive **directement dans sa propre société** (`/societe?id=…`) ; `/` et `/portail` le redirigent vers elle. Chacun remplit sa société au fur et à mesure du travail.
+
 ## v6 — Plateforme VIERGE + guide de démarrage
 
 **Plus aucune donnée de démonstration au démarrage** : la base ne contient que le compte `admin` (mot de passe `admin123`, à changer immédiatement) et le plan comptable (comptes 411/401/4441/…). Vous ajoutez vos sociétés **une par une** avec vos vraies coordonnées.
