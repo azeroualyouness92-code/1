@@ -92,6 +92,8 @@ td, th { padding: 9px 10px; }
 .muted { color: var(--muted); font-size: 12.5px; }
 .error { color: var(--red); background: #fdecea; border: 1px solid #f5c6c0; padding: 10px 14px; border-radius: 12px; font-size: 14px; }
 .alert { border: 1px solid #f0c9c4; background: #fdecea; color: var(--red); border-radius: 12px; padding: 10px 14px; font-size: 13.5px; margin-bottom: 8px; }
+a.alert { display: block; color: inherit; text-decoration: none; }
+a.alert:hover { border-color: var(--red); }
 .chip { display: inline-block; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 4px 11px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .companies { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
@@ -121,6 +123,9 @@ td, th { padding: 9px 10px; }
 .task-chip.done { color: var(--green); }
 .task-chip.late { color: var(--red); border-color: #f0c9c4; }
 .reco { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--surface); padding: 9px 12px; font-size: 13px; margin-bottom: 8px; }
+a.reco { display: block; color: inherit; text-decoration: none; }
+a.reco:hover { border-left-color: var(--ink); background: var(--bg); }
+a.reco::after { content: " →"; color: var(--muted); }
 .chat-box { height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); padding: 12px; }
 .chat-msg { margin: 6px 0; padding: 9px 13px; border-radius: 12px; max-width: 82%; font-size: 13.5px; white-space: pre-wrap; }
 .chat-msg.user { background: var(--ink); color: #fff; margin-left: auto; }
@@ -248,10 +253,19 @@ def login_html(error=""):
 def alerts_html(alerts):
     if not alerts:
         return ""
-    return '<article class="panel"><div class="panel-head"><h2>⚠️ Alertes</h2></div>' + "".join('<div class="alert">' + esc(a) + "</div>" for a in alerts) + "</article>"
+    rows = "".join(('<a class="alert" href="' + esc(a["href"]) + '">' + esc(a["text"]) + "</a>") if isinstance(a, dict) else ('<div class="alert">' + esc(a) + "</div>") for a in alerts)
+    return '<article class="panel"><div class="panel-head"><h2>⚠️ Alertes</h2></div>' + rows + "</article>"
 
 
-def dashboard_html(user, totals, rows, chart_benef, chart_donut, chart_line, alerts, societe_form, kpi_form):
+def recos_html(recos):
+    return "".join('<a class="reco" href="' + esc(r["href"]) + '">' + esc(r["icon"] + " " + r["text"]) + "</a>" for r in recos) if recos else '<p class="muted">Aucune recommandation.</p>'
+
+
+def recos_panel_html(recos):
+    return '<article class="panel"><div class="panel-head"><h2>🎯 Recommandations du moment (cliquez pour ouvrir la source)</h2><a class="btn btn-small" href="/calendrier">Calendrier</a></div>' + recos_html(recos) + "</article>"
+
+
+def dashboard_html(user, totals, rows, chart_benef, chart_donut, chart_line, alerts, societe_form, kpi_form, recos=()):
     cards = (
         '<div class="stats">'
         '<a class="stat" href="/compta/detail-ca?societe=groupe"><div class="num">' + fmt_mad(totals["ca"]) + '</div><div class="lbl">CA du mois (filiales) — voir le détail</div></a>'
@@ -289,6 +303,7 @@ def dashboard_html(user, totals, rows, chart_benef, chart_donut, chart_line, ale
         '<a class="btn" href="/chat">Assistant IA</a>'
         "</div></section>"
         + alerts_html(alerts)
+        + (recos_panel_html(recos) if recos else "")
         + cards
         + '<div class="two-col">'
         + '<div class="chart-card"><h3>Bénéfice du mois par société (MAD)</h3>' + chart_benef + "</div>"
@@ -556,7 +571,7 @@ def calendar_html(user, year, month, days, recos, prev_m, next_m):
             chip_cls = "task-chip done" if t["status"] == "Terminé" else ("task-chip late" if t["due_date"] < today else "task-chip")
             chips += '<a class="' + chip_cls + '" href="/societe?id=' + str(t["company_id"]) + '#taches" title="' + esc(t["employee_name"]) + '">' + esc(t["title"]) + "</a>"
         cells.append('<div class="' + cls + '"><div class="num">' + str(day["num"]) + "</div>" + chips + "</div>")
-    reco_html = "".join('<div class="reco">' + esc(r) + "</div>" for r in recos)
+    reco_html = recos_html(recos)
     h1 = "<h1>Tâches du mois — %02d/%d</h1>" % (month, year)
     body = (
         '<main class="wrap">'
@@ -667,7 +682,7 @@ def chat_html(user):
         "async function sendChat(){var i=document.getElementById('chatmsg');var m=i.value.trim();if(!m)return;"
         "var b=document.getElementById('chatbox');b.innerHTML+='<div class=\"chat-msg user\">'+m.replace(/</g,'&lt;')+'</div>';i.value='';"
         "var r=await fetch('/chat/message',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'message='+encodeURIComponent(m)});"
-        "var j=await r.json();b.innerHTML+='<div class=\"chat-msg bot\">'+j.reply.replace(/</g,'&lt;')+'</div>';b.scrollTop=b.scrollHeight;}"
+        "var j=await r.json();b.innerHTML+='<div class=\"chat-msg bot\">'+j.reply+'</div>';b.scrollTop=b.scrollHeight;}"
         "document.getElementById('chatmsg').addEventListener('keydown',function(e){if(e.key==='Enter')sendChat();});"
         "</script>"
     )

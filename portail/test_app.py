@@ -374,6 +374,22 @@ def test_chatbot_missions():
     con.close()
 
 
+def test_recommendations_suivables():
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    recos = chatbot.recommendations(con, None)
+    assert recos and all(isinstance(r, dict) and r["href"].startswith("/") and r["text"] for r in recos), recos[:2]
+    user = {"id": 1, "role": "admin", "username": "admin", "company_id": None}
+    r = chatbot.answer("recommande-moi quoi faire aujourd'hui", con, user)
+    assert "<a href=" in r and "recommandations" in r.lower()
+    h = views.calendar_html(user, 2026, 11, {"today": db.day_offset(0), "cells": []}, recos, "2026-10", "2026-12")
+    assert '<a class="reco" href="/' in h
+    h = views.recos_panel_html(recos)
+    assert "Recommandations" in h and "<a " in h
+    con.close()
+
+
 def test_views_compta_render():
     import compta
 
