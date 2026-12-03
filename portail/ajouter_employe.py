@@ -18,8 +18,18 @@ def main():
     parser.add_argument("--role", default="employe", choices=["employe", "responsable", "admin"], help="rôle du compte")
     args = parser.parse_args()
     db = get_db()
-    if db.execute("SELECT 1 FROM users WHERE username = ?", (args.username,)).fetchone():
-        sys.exit("Erreur : le nom d'utilisateur '" + args.username + "' existe déjà.")
+    existing = db.execute("SELECT id FROM users WHERE username = ?", (args.username,)).fetchone()
+    if existing:
+        if not db.execute("SELECT 1 FROM companies WHERE id = ?", (args.societe,)).fetchone():
+            sys.exit("Erreur : aucune société avec l'id " + str(args.societe) + ".")
+        salt, digest = hash_password(args.password)
+        db.execute("UPDATE users SET salt = ?, password_hash = ?, role = ? WHERE id = ?", (salt, digest, args.role, existing["id"]))
+        if not db.execute("SELECT 1 FROM employees WHERE user_id = ?", (existing["id"],)).fetchone():
+            db.execute("INSERT INTO employees (company_id, name, role, email, user_id) VALUES (?, ?, ?, ?, ?)", (args.societe, args.nom, args.poste, args.email, existing["id"]))
+        db.commit()
+        db.close()
+        print("Compte '" + args.username + "' MIS À JOUR (rôle " + args.role + ", nouveau mot de passe défini).")
+        return
     if not db.execute("SELECT 1 FROM companies WHERE id = ?", (args.societe,)).fetchone():
         sys.exit("Erreur : aucune société avec l'id " + str(args.societe) + ".")
     salt, digest = hash_password(args.password)

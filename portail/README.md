@@ -1,6 +1,6 @@
 # AZER Portail — Portail Groupe (AZER ADVISERS)
 
-Portail interne de la société mère **AZER ADVISERS** (Kénitra — conseil de gestion & accompagnement) pour piloter ses **14 filiales** : visibilité générale (CA, bénéfice, rentabilité, objectifs, graphiques), puis par société : employés, clients, tâches, factures, documents. Devise : **MAD**, suivi **mensuel**.
+Portail interne de la société mère **AZER ADVISERS** (Kénitra — conseil de gestion & accompagnement) pour piloter ses filiales (mère + filiales ajoutées une par une) : visibilité générale (CA, bénéfice, rentabilité, objectifs, graphiques), puis par société : employés, clients, tâches, factures, documents. Devise : **MAD**, suivi **mensuel**.
 
 100 % bibliothèque standard Python 3 + template CSS **Pico v2.1.1 (MIT)** téléchargé et servi localement (`static/pico.min.css`, voir `static/ATTRIBUTION.md`). Aucune dépendance à installer.
 
@@ -13,20 +13,21 @@ python3 app.py
 
 Ouvrir [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
-## Comptes de démonstration
+## v6 — Plateforme VIERGE + guide de démarrage
 
-| Compte | Mot de passe | Rôle |
-|---|---|---|
-| `admin` | `admin123` | admin (voit tout, saisit tout) |
-| `resp_travaux` | `Travaux2025!` | responsable de la filiale AZER Travaux (id 2) |
-| `resp_digital` | `Digital2025!` | responsable de la filiale AZER Digital (id 3) |
+**Plus aucune donnée de démonstration au démarrage** : la base ne contient que le compte `admin` (mot de passe `admin123`, à changer immédiatement) et le plan comptable (comptes 411/401/4441/…). Vous ajoutez vos sociétés **une par une** avec vos vraies coordonnées.
 
-À changer en production. Mots de passe hachés (PBKDF2-SHA256 + sel), jamais en clair.
+**Procédure pas à pas** (le même guide s'affiche sur la page d'accueil tant qu'il n'y a aucune société) :
+1. Se connecter `admin` / `admin123`, puis **changer le mot de passe admin** : `python3 ajouter_employe.py --username admin --password "NOUVEAU" --nom "Admin" --societe 1 --role admin` (met à jour le compte existant).
+2. **Créer la société mère** (AZER ADVISERS SARL AU) avec le formulaire de la page d'accueil — la 1ʳᵉ société créée devient automatiquement la société mère — puis **chaque filiale** avec le même formulaire.
+3. **Créer les comptes employés/responsables** : bouton « + Employé » (admin) ou en ligne de commande : `python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia Benali" --poste "Chef de projet" --email "nadia@azer.ma" --societe 2 --role responsable`
+4. Sur chaque **page société** : compléter la fiche (✏️, admin : RC, ICE, NIF, CNSS, patente, banque, RIB, logo…), ajouter clients, factures (saisie ou import PDF → OCR), missions + tâches + planning, documents juridiques.
+5. **Comptabilité** : CA/dépenses automatiques depuis les factures ; exports Sage `.mae` à déposer dans `portail/imports/` → « Importer Sage » → aperçu → valider.
+6. **Recherche globale** en haut de chaque page (société, n° facture, tâche, document…).
 
-Créer un compte en ligne de commande :
-```bash
-python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia Benali" --poste "Chef de projet" --email "nadia@azer.ma" --societe 4 --role responsable
-```
+**Remise à zéro manuelle** (si besoin d'effacer toutes les données) : `python3 raz.py --yes` — supprime sociétés/employés/factures/documents/écritures + fichiers uploadés, garde le compte admin + le plan comptable.
+
+> Les données de démo existent toujours pour les tests (`db.seed_demo()`), mais ne sont **jamais** chargées au démarrage.
 
 ## Fonctionnalités
 

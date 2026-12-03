@@ -125,6 +125,8 @@ a.alert:hover { border-color: var(--red); }
 .task-chip { display: block; margin-top: 4px; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; background: var(--bg); border: 1px solid var(--border); color: var(--ink); text-decoration: none; }
 .task-chip.done { color: var(--green); }
 .task-chip.late { color: var(--red); border-color: #f0c9c4; }
+.steps li { margin-bottom: 10px; font-size: 14.5px; line-height: 1.5; }
+.steps code { background: var(--bg); padding: 2px 6px; border-radius: 6px; font-size: 12.5px; }
 .reco { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--surface); padding: 9px 12px; font-size: 13px; margin-bottom: 8px; }
 a.reco { display: block; color: inherit; text-decoration: none; }
 a.reco:hover { border-left-color: var(--ink); background: var(--bg); }
@@ -1053,3 +1055,34 @@ def search_html(user, q, groups):
         parts.append('<article class="panel"><p class="muted">Aucun résultat pour « ' + esc(q) + ' ». Essayez un n° de facture, un nom de société, un titre de tâche ou de document…</p></article>')
     parts.append("</main>")
     return page("Recherche : " + q, "".join(parts), user)
+
+
+def start_html(user):
+    steps = (
+        '<article class="panel"><div class="panel-head"><h2>🧭 Par où commencer ?</h2></div><ol class="steps">'
+        "<li><strong>Créer la société mère</strong> (AZER ADVISERS SARL AU) avec le formulaire ci-dessous, puis <strong>chaque filiale une par une</strong> (même formulaire — la 1ʳᵉ société créée devient la société mère).</li>"
+        "<li><strong>Créer les comptes de connexion</strong> : bouton « + Employé » en haut à droite, ou en ligne de commande :<br><code>python3 ajouter_employe.py --username resp1 --password … --nom \"Nom Prénom\" --societe 2 --role responsable</code></li>"
+        "<li><strong>Sur chaque page société</strong> (cliquez sur le nom de la société dans le tableau de bord) : complétez la <strong>fiche</strong> (bouton ✏️, admin seul : RC, ICE, NIF, banque, RIB, logo…), ajoutez <strong>clients</strong>, <strong>factures</strong> (saisie ou import PDF → lecture OCR), <strong>missions + tâches</strong>, <strong>documents juridiques</strong>.</li>"
+        "<li><strong>Comptabilité</strong> (menu haut) : le CA et les dépenses se calculent automatiquement depuis les factures ; déposez les exports Sage <code>.mae</code> dans <code>portail/imports/</code> puis onglet « Importer Sage » → aperçu → valider.</li>"
+        "<li><strong>Recherche</strong> : la barre en haut à droite retrouve tout instantanément (société, n° de facture, tâche, document…).</li>"
+        "<li><strong>Sécurité</strong> : changez le mot de passe admin tout de suite :<br><code>python3 ajouter_employe.py --username admin --password NOUVEAU_MDP --nom \"Admin\" --societe 1 --role admin</code> (met à jour le compte existant).</li>"
+        "</ol></article>"
+    )
+    form = (
+        '<article class="panel"><div class="panel-head"><h2>➕ Ajouter une société (vous le faites une par une)</h2></div>'
+        '<form method="post" action="/societe/nouvelle"><div class="form-grid">'
+        '<label class="full">Nom de la société<input name="name" required placeholder="ex. AZER ADVISERS SARL AU"></label>'
+        '<label>Secteur<input name="secteur" placeholder="Conseil de gestion…"></label>'
+        '<label>Ville<input name="ville" placeholder="Kénitra"></label>'
+        '<label>ICE<input name="ice" placeholder="003…"></label>'
+        '<label>Objectif CA mensuel (MAD)<input name="objectif_ca" type="number" step="0.01" value="0"></label>'
+        '</div><p class="muted">La fiche complète (RC, NIF, banque, RIB, logo, contact…) se remplplit ensuite sur la page de la société avec le bouton ✏️.</p>'
+        '<button class="btn btn-primary" type="submit">Créer la société</button></form></article>'
+    )
+    body = (
+        '<main class="wrap"><section class="hero"><span class="eyebrow">Bienvenue</span>'
+        "<h1>Le portail démarre <strong>vide</strong> —<br>vous ajoutez vos sociétés une par une.</h1>"
+        '<p class="sub">Aucune donnée de démonstration : créez vos vraies sociétés avec leurs vraies coordonnées. Connexion initiale : <code>admin</code> / <code>admin123</code> (à changer, étape 6).</p></section>'
+        '<div class="two-col">' + steps + form + "</div></main>"
+    )
+    return page("Bienvenue — AZER Portail", body, user)

@@ -11,10 +11,19 @@ import ocr
 import views
 
 
-def _tmp_env():
+def _tmp_env(demo=True):
     tmp = tempfile.mkdtemp()
     db.DB_PATH = os.path.join(tmp, "test.db")
     db.UPLOAD_DIR = os.path.join(tmp, "uploads")
+    db.init_db()
+    if demo:
+        import compta
+
+        con = db.get_db()
+        db.seed_demo(con)
+        compta.rebuild_from_invoices(con)
+        con.commit()
+        con.close()
     return tmp
 
 
@@ -26,9 +35,19 @@ def test_hash_and_verify_password():
 
 
 def test_init_db_seed():
-    _tmp_env()
+    _tmp_env(demo=False)
+    con = db.get_db()
+    counts = {t: con.execute("SELECT COUNT(*) AS n FROM " + t).fetchone()["n"] for t in ("users", "companies", "employees", "clients", "objectives", "tasks", "invoices", "kpi_monthly", "documents")}
+    assert counts["users"] == 1 and counts["companies"] == 0 and counts["invoices"] == 0 and counts["documents"] == 0, counts
+    admin = con.execute("SELECT * FROM users WHERE username = 'admin'").fetchone()
+    assert admin and admin["role"] == "admin"
+    assert con.execute("SELECT COUNT(*) AS n FROM accounts").fetchone()["n"] >= 14
+    con.close()
     db.init_db()
     con = db.get_db()
+    assert con.execute("SELECT COUNT(*) AS n FROM companies").fetchone()["n"] == 0
+    db.seed_demo(con)
+    con.commit()
     counts = {t: con.execute("SELECT COUNT(*) AS n FROM " + t).fetchone()["n"] for t in ("users", "companies", "employees", "clients", "objectives", "tasks", "invoices", "kpi_monthly", "documents")}
     assert counts["companies"] == 15, counts
     assert counts["kpi_monthly"] == 45, counts
@@ -37,10 +56,6 @@ def test_init_db_seed():
     mother = con.execute("SELECT * FROM companies WHERE is_mother = 1").fetchone()
     assert "AZER ADVISERS" in mother["name"]
     assert mother["ice"] == "003378527000026"
-    con.close()
-    db.init_db()
-    con = db.get_db()
-    assert con.execute("SELECT COUNT(*) AS n FROM companies").fetchone()["n"] == 15
     con.close()
 
 
@@ -409,6 +424,16 @@ def test_search_and_simple_tabs():
     tabs = _re.findall(r'<a href="#[a-z]+">[^<]+</a>', h)
     assert len(tabs) == 6, tabs
     assert 'id="missions"' in h and 'id="juridique"' in h and 'id="planning"' in h
+    con.close()
+
+
+def test_start_page_vierge():
+    _tmp_env(demo=False)
+    con = db.get_db()
+    assert con.execute("SELECT COUNT(*) AS n FROM companies").fetchone()["n"] == 0
+    user = {"username": "admin", "role": "admin", "company_id": None}
+    h = views.start_html(user)
+    assert "Par où commencer" in h and "/societe/nouvelle" in h and "ajouter_employe.py" in h and "admin123" in h
     con.close()
 
 
