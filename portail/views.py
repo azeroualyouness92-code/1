@@ -57,6 +57,14 @@ article.panel { background: var(--surface); border: 1px solid var(--border); bor
 .nav-links a:hover { color: var(--ink); }
 .nav-right { display: flex; align-items: center; gap: 10px; }
 .user { font-size: 13px; color: var(--muted); margin-right: 4px; }
+.hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+.hub-card { display: block; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); padding: 16px 18px; text-decoration: none; color: inherit; transition: transform .12s, border-color .12s; }
+.hub-card:hover { transform: translateY(-2px); border-color: var(--ink); }
+.hub-card.mother { border: 2px solid var(--ink); background: linear-gradient(180deg, #fbfaf6, var(--surface)); }
+.hub-name { font-weight: 750; font-size: 16.5px; margin: 4px 0 2px; }
+.hub-stats { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.hub-stats strong { color: var(--ink); }
+.nav-switch { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; max-width: 190px; }
 .nav-search input { width: 230px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; }
 .nav-search input:focus { outline: 2px solid var(--accent); border-color: var(--ink); }
 mark { background: var(--accent); border-radius: 3px; padding: 0 1px; }
@@ -191,6 +199,7 @@ def nav_html(user):
         return ""
     links = []
     if user["role"] == "admin":
+        links.append('<a href="/portail">🏢 Portail</a>')
         links.append('<a href="/">Tableau de bord</a>')
         links.append('<a href="/compta">Comptabilité</a>')
         links.append('<a href="/calendrier">Calendrier</a>')
@@ -211,10 +220,28 @@ def nav_html(user):
         '<nav class="nav"><div class="wrap nav-in">'
         '<a class="logo" href="/"><span class="logo-mark">AZ</span>AZER Portail</a>'
         '<div class="nav-links">' + "".join(links) + "</div>"
-        '<div class="nav-right"><form class="nav-search" action="/recherche" method="get"><input type="search" name="q" placeholder="Rechercher… (n°, tâche, doc, société)" autocomplete="off" required></form><span class="user">' + esc(user["username"]) + " (" + esc(user["role"]) + ")</span>" + add
+        '<div class="nav-right">' + nav_switch_html(user) + '<form class="nav-search" action="/recherche" method="get"><input type="search" name="q" placeholder="Rechercher… (n°, tâche, doc, société)" autocomplete="off" required></form><span class="user">' + esc(user["username"]) + " (" + esc(user["role"]) + ")</span>" + add
         + '<a class="btn btn-small" href="/logout">Se déconnecter</a></div>'
         "</div></nav>"
     )
+
+
+def nav_switch_html(user):
+    if not user or user.get("role") != "admin":
+        return ""
+    try:
+        from db import get_db
+
+        db = get_db()
+        comps = db.execute("SELECT id, name FROM companies ORDER BY is_mother DESC, name").fetchall()
+        db.close()
+    except Exception:
+        return ""
+    if not comps:
+        return ""
+    opts = '<option value="">Changer de société…</option>' + "".join('<option value="%d">%s</option>' % (c["id"], esc(c["name"])) for c in comps)
+    return ('<select class="nav-switch" title="Aller directement à une société" '
+            'onchange="if(this.value)location.href=\'/societe?id=\'+this.value">' + opts + "</select>")
 
 
 def page(title, body, user=None):
@@ -533,7 +560,7 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
     body = (
         '<main class="wrap">'
         '<section class="hero" style="padding:40px 0 8px">'
-        '<div><a class="btn btn-small" href="/">← Tableau de bord</a>'
+        '<div><a class="btn btn-small" href="/">← Tableau de bord</a>' + (' <a class="btn btn-small" href="/portail">🏢 Changer de société</a>' if user["role"] == "admin" else "")
         + (' <a class="btn btn-small" href="/societe/editer?id=' + str(c["id"]) + '">✏️ Modifier la fiche</a>' if user["role"] == "admin" else "")
         + ' <button class="btn btn-small" onclick="window.print()">🖨️ Imprimer / PDF</button></div>'
         + ('<div><img src="/societe/logo?id=' + str(c["id"]) + '" alt="logo ' + esc(c["name"]) + '" style="max-height:64px;border-radius:12px;margin-top:10px"></div>' if c["logo"] else "")
@@ -1086,3 +1113,29 @@ def start_html(user):
         '<div class="two-col">' + steps + form + "</div></main>"
     )
     return page("Bienvenue — AZER Portail", body, user)
+
+
+def hub_html(user, rows):
+    cards = []
+    for r in rows:
+        badge = '<span class="badge st-emise">Société mère</span>' if r["is_mother"] else '<span class="badge">Filiale</span>'
+        logo = '<img src="/societe/logo?id=%d" alt="" style="max-height:34px;border-radius:8px;margin-bottom:6px">' % r["id"] if r["logo"] else ""
+        late = " (%d en retard)" % r["late"] if r["late"] else ""
+        stats = (
+            '<div class="hub-stats"><span>CA mois <strong>%s</strong></span><span>%d mission(s) en cours</span>'
+            "<span>%d tâche(s) ouverte(s)%s</span><span>%d facture(s) en attente</span><span>%d document(s)</span></div>"
+            % (fmt_mad(r["ca"]), r["missions"], r["open_t"], late, r["imp_n"], r["docs"])
+        )
+        cards.append(
+            '<a class="hub-card%s" href="/societe?id=%d">%s<div class="hub-name">%s</div>%s'
+            '<div class="muted" style="font-size:12.5px">%s · %s</div>%s<span style="color:var(--muted);font-size:12px">Entrer →</span></a>'
+            % (" mother" if r["is_mother"] else "", r["id"], logo, esc(r["name"]), badge, esc(r["secteur"] or "—"), esc(r["ville"] or "—"), stats)
+        )
+    body = (
+        '<main class="wrap"><section class="hero"><span class="eyebrow">Portail groupe — AZER ADVISERS</span>'
+        "<h1>Connectez-vous à la société de votre choix</h1>"
+        '<p class="sub">La société mère est en premier. Cliquez sur une société pour entrer dans son espace : fiche, missions &amp; planning, tâches, factures, juridique, documents, comptabilité. (Les responsables arrivent directement dans leur propre société.)</p>'
+        '<div class="hero-actions"><a class="btn btn-primary" href="/">Tableau de bord groupe (KPIs)</a><a class="btn" href="/compta?societe=groupe">Comptabilité consolidée</a></div></section>'
+        '<div class="hub-grid">' + "".join(cards) + "</div></main>"
+    )
+    return page("Choisir une société", body, user)
