@@ -390,6 +390,28 @@ def test_recommendations_suivables():
     con.close()
 
 
+def test_search_and_simple_tabs():
+    import re as _re
+
+    _tmp_env()
+    db.init_db()
+    con = db.get_db()
+    user = {"username": "admin", "role": "admin", "company_id": None}
+    groups = [("Sociétés", [("/societe?id=2", "AZER <mark>Travaux</mark>", "BTP · Kénitra")]), ("Tâches", [])]
+    h = views.search_html(user, "travaux", groups)
+    assert "Résultats pour" in h and '<a class="reco" href="/societe?id=2"' in h and "<mark>" in h
+    h = views.search_html(user, "zzzzrien", [("Sociétés", [])])
+    assert "Aucun résultat" in h
+    h = views.page("x", "<main></main>", user)
+    assert 'action="/recherche"' in h and 'name="q"' in h, "pas de recherche dans la nav"
+    c = con.execute("SELECT * FROM companies WHERE id = 2").fetchone()
+    h = views.company_html(user, c, [], "<svg></svg>", [], [], [], [], [], [], True, [], [], "<svg></svg>", db.month_str(0), "2026-11", "2027-01")
+    tabs = _re.findall(r'<a href="#[a-z]+">[^<]+</a>', h)
+    assert len(tabs) == 6, tabs
+    assert 'id="missions"' in h and 'id="juridique"' in h and 'id="planning"' in h
+    con.close()
+
+
 def test_views_compta_render():
     import compta
 

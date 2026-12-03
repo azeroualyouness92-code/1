@@ -242,6 +242,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.render_calendar(user, query)
         if path == "/documents":
             return self.render_documents(user, query)
+        if path == "/recherche":
+            return self.render_search(user, query)
         if path == "/document":
             return self.download_document(user, query)
         if path == "/chat":
@@ -673,6 +675,111 @@ class Handler(BaseHTTPRequestHandler):
         societe = query.get("societe", [""])[0]
         can_upload = user["role"] == "admin" or user["role"] == "responsable"
         self.send_html(views.documents_html(user, docs, companies, q, societe, can_upload))
+
+    def render_search(self, user, query):
+        q = query.get("q", [""])[0].strip()
+        if len(q) < 2:
+            return self.redirect("/")
+        db = get_db()
+        is_admin = user["role"] == "admin"
+        cid = user.get("company_id")
+        ql = q.lower()
+
+        def score(*texts):
+            best = 3
+            for t in texts:
+                t = (t or "").lower()
+                if not t:
+                    continue
+                if t == ql:
+                    return 0
+                if t.startswith(ql):
+                    best = min(best, 1)
+                elif ql in t:
+                    best = min(best, 2)
+            return best
+
+        def hl(text):
+            t = esc(text or "")
+            if not q:
+                return t
+            return re.sub(re.escape(esc(q)), lambda m: "<mark>" + m.group(0) + "</mark>", t, flags=re.IGNORECASE)
+
+        def in_scope_company(row_cid):
+            return is_admin or (cid and row_cid == cid)
+
+        def add_group(title, items, limit=8):
+            items = sorted(items, key=lambda r: r[0])[:limit]
+            groups.append((title, [(href, hl(t), sub) for _s, href, t, sub in items]))
+
+        groups = []
+        items = []
+        for c in db.execute("SELECT * FROM companies ORDER BY is_mother DESC, name").fetchall():
+            if not in_scope_company(c["id"]):
+                continue
+            s = score(c["name"], c["secteur"], c["ville"], c["ice"], c["rc"], c["nif"], c["adresse"])
+            if s < 3:
+                items.append((s, "/societe?id=%d" % c["id"], c["name"], "%s · %s · ICE %s" % (c["secteur"] or "—", c["ville"] or "—", c["ice"] or "—")))
+        add_group("Sociétés", items)
+        items = []
+        for m in db.execute("SELECT m.*, c.name AS company_name, cl.name AS client_name FROM missions m JOIN companies c ON c.id = m.company_id LEFT JOIN clients cl ON cl.id = m.client_id").fetchall():
+            if not in_scope_company(m["company_id"]):
+                continue
+            s = score(m["title"], m["description"], m["client_name"])
+            if s < 3:
+                items.append((s, "/societe?id=%d#missions" % m["company_id"], m["title"], "%s · %s → %s · %s" % (m["company_name"], m["date_debut"] or "?", m["date_fin"] or "?", m["statut"])))
+        add_group("Missions", items)
+        items = []
+        for t in db.execute("SELECT t.*, c.name AS company_name, e.name AS employee_name, mi.title AS mission_label FROM tasks t JOIN companies c ON c.id = t.company_id JOIN employees e ON e.id = t.employee_id LEFT JOIN missions mi ON mi.id = t.mission_id").fetchall():
+            if not in_scope_company(t["company_id"]):
+                continue
+            s = score(t["title"], t["description"], t["employee_name"], t["mission_label"])
+            if s < 3:
+                items.append((s, "/societe?id=%d#taches" % t["company_id"], t["title"], "%s · %s · échéance %s · %s" % (t["company_name"], t["employee_name"], t["due_date"] or "—", t["status"])))
+        add_group("Tâches", items)
+        items = []
+        for i in db.execute("SELECT i.*, c.name AS company_name FROM invoices i JOIN companies c ON c.id = i.company_id").fetchall():
+            if not in_scope_company(i["company_id"]):
+                continue
+            s = score(i["numero"], i["fournisseur"], i["prestation"])
+            if s < 3:
+                href = "/document?id=%d" % i["document_id"] if i["document_id"] else "/societe?id=%d#factures" % i["company_id"]
+                items.append((s, href, i["numero"] + " — " + (i["fournisseur"] or ""), "%s · %s · %s · %s" % (i["company_name"], i["type"], i["statut"], fmt_mad(i["ttc"]))))
+        add_group("Factures", items)
+        items = []
+        for d in db.execute("SELECT d.*, c.name AS company_name FROM documents d LEFT JOIN companies c ON c.id = d.company_id").fetchall():
+            if not (is_admin or d["company_id"] is None or (cid and d["company_id"] == cid)):
+                continue
+            s = score(d["name"], d["categorie"], d["company_name"])
+            if s < 3:
+                items.append((s, "/document?id=%d" % d["id"], d["name"], "%s · %s · par %s" % (d["categorie"] or "document", d["company_name"] or "groupe", d["uploaded_by"])))
+        add_group("Documents", items)
+        items = []
+        for e in db.execute("SELECT e.*, c.name AS company_name FROM employees e JOIN companies c ON c.id = e.company_id").fetchall():
+            if not in_scope_company(e["company_id"]):
+                continue
+            s = score(e["name"], e["email"], e["role"])
+            if s < 3:
+                items.append((s, "/societe?id=%d#employes" % e["company_id"], e["name"], "%s · %s · %s" % (e["company_name"], e["role"], e["email"])))
+        add_group("Employés", items)
+        items = []
+        for cl in db.execute("SELECT cl.*, c.name AS company_name FROM clients cl JOIN companies c ON c.id = cl.company_id").fetchall():
+            if not in_scope_company(cl["company_id"]):
+                continue
+            s = score(cl["name"], cl["contact"], cl["email"], cl["phone"])
+            if s < 3:
+                items.append((s, "/societe?id=%d#clients" % cl["company_id"], cl["name"], "%s · contact %s · %s" % (cl["company_name"], cl["contact"] or "—", cl["email"] or "—")))
+        add_group("Clients", items)
+        items = []
+        for e in db.execute("SELECT e.*, c.name AS company_name FROM entries e JOIN companies c ON c.id = e.company_id").fetchall():
+            if not in_scope_company(e["company_id"]):
+                continue
+            s = score(e["piece"], e["label"], e["journal"])
+            if s < 3:
+                items.append((s, "/compta/journal?societe=%d" % e["company_id"], e["piece"] + " — " + e["label"], "%s · journal %s · %s" % (e["company_name"], e["journal"], e["date"])))
+        add_group("Écritures (compta)", items)
+        db.close()
+        self.send_html(views.search_html(user, q, groups))
 
     def dashboard_ctx(self, companies):
         db = get_db()

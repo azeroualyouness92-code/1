@@ -38,6 +38,13 @@ python3 ajouter_employe.py --username nadia --password "Secret123!" --nom "Nadia
 - **Assistant IA (chat)** : `/chat` — assistant intégré hors-ligne basé sur tes données (tâches du jour, retards, objectifs, factures, résumé, société X). Point d'extension prévu pour brancher un LLM via clé API.
 - **Droits** : admin = tout ; responsable = sa société en édition ; employé = lecture seule de sa société.
 
+## v5 — Plus simple : recherche globale + interface désencombrée
+
+- **Recherche globale** dans l'en-tête de toutes les pages (`/recherche?q=…`) : sociétés, missions, tâches, factures (n°, fournisseur, prestation → lien vers le document), documents, employés, clients, écritures compta. Résultats **groupés par type, triés par pertinence** (correspondance exacte > début > contient), **surlignés** (`<mark>`), **cliquables vers la source**, et **limités à votre société** pour les non-admin.
+- **Page société simplifiée** : 11 onglets → **6 onglets** (Accueil · Missions & planning · Tâches · Factures · Juridique & documents · Employés & clients). Les ancres `#taches`, `#factures`… sont inchangées (les liens existants continuent de fonctionner).
+- Onglets comptabilité réduits (les pages Détail CA / Dépenses restent accessibles via les cartes cliquables de la vue d'ensemble).
+- Correction de robustesse du seed : les dates de démo restent dans le mois courant même si on lance l'app le 1er du mois (`month_day`).
+
 ## v4 — Plateforme par société : missions, planning Gantt, dossier juridique
 
 Chaque société a sa **plateforme dédiée** sur `/societe?id=…` avec trois nouveaux onglets :

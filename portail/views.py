@@ -57,6 +57,9 @@ article.panel { background: var(--surface); border: 1px solid var(--border); bor
 .nav-links a:hover { color: var(--ink); }
 .nav-right { display: flex; align-items: center; gap: 10px; }
 .user { font-size: 13px; color: var(--muted); margin-right: 4px; }
+.nav-search input { width: 230px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; }
+.nav-search input:focus { outline: 2px solid var(--accent); border-color: var(--ink); }
+mark { background: var(--accent); border-radius: 3px; padding: 0 1px; }
 .btn { display: inline-block; padding: 9px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-family: inherit; }
 .btn-primary { background: var(--ink); color: #fff; border-color: var(--ink); }
 .btn-primary:hover { background: #000; color: #fff; }
@@ -206,7 +209,7 @@ def nav_html(user):
         '<nav class="nav"><div class="wrap nav-in">'
         '<a class="logo" href="/"><span class="logo-mark">AZ</span>AZER Portail</a>'
         '<div class="nav-links">' + "".join(links) + "</div>"
-        '<div class="nav-right"><span class="user">' + esc(user["username"]) + " (" + esc(user["role"]) + ")</span>" + add
+        '<div class="nav-right"><form class="nav-search" action="/recherche" method="get"><input type="search" name="q" placeholder="Rechercher… (n°, tâche, doc, société)" autocomplete="off" required></form><span class="user">' + esc(user["username"]) + " (" + esc(user["role"]) + ")</span>" + add
         + '<a class="btn btn-small" href="/logout">Se déconnecter</a></div>'
         "</div></nav>"
     )
@@ -359,8 +362,8 @@ def company_html(user, c, kpis, chart_line, employees, clients, tasks, objective
         + '<span class="chip">' + str(len(clients)) + " clients</span></div>"
     )
     tabs = ('<div class="tabs">'
-            '<a href="#fiche">Fiche</a><a href="#apercu">Vue d\'ensemble</a><a href="#missions">Missions</a><a href="#planning">Planning</a><a href="#juridique">Juridique</a><a href="#objectifs">Objectifs</a><a href="#taches">Tâches</a>'
-            '<a href="#employes">Employés</a><a href="#clients">Clients</a><a href="#factures">Factures</a><a href="#documents">Documents</a></div>')
+            '<a href="#fiche">Accueil</a><a href="#missions">Missions &amp; planning</a><a href="#taches">Tâches</a>'
+            '<a href="#factures">Factures</a><a href="#juridique">Juridique &amp; documents</a><a href="#employes">Employés &amp; clients</a></div>')
     obj_html = []
     for o in objectives:
         obj_html.append(
@@ -786,7 +789,7 @@ def compta_tabs(active, societe, mois):
         parts.append("mois=" + mois)
     if parts:
         qs = "?" + "&".join(parts)
-    items = [("Vue d'ensemble", "/compta"), ("Détail CA", "/compta/detail-ca"), ("Dépenses", "/compta/detail-depenses"), ("Journal", "/compta/journal"), ("Grand livre", "/compta/grand-livre"), ("Balance", "/compta/balance"), ("TVA", "/compta/tva"), ("CPC", "/compta/cpc"), ("Balance âgée", "/compta/balance-agee"), ("Plan comptable", "/compta/plan"), ("Écriture OD", "/compta/ecriture"), ("Importer Sage", "/compta/import")]
+    items = [("Vue d'ensemble", "/compta"), ("Journal", "/compta/journal"), ("Grand livre", "/compta/grand-livre"), ("Balance", "/compta/balance"), ("TVA", "/compta/tva"), ("CPC", "/compta/cpc"), ("Balance âgée", "/compta/balance-agee"), ("Plan comptable", "/compta/plan"), ("Écriture OD", "/compta/ecriture"), ("Importer Sage", "/compta/import")]
     return '<div class="compta-nav">' + "".join('<a class="' + ("on" if name == active else "") + '" href="' + href + qs + '">' + name + "</a>" for name, href in items) + "</div>"
 
 
@@ -1031,3 +1034,22 @@ def detail_table_html(rows, total):
         + "".join(trs)
         + '</tbody><tfoot><tr><td colspan="7"><strong>Total HT</strong></td><td><strong>' + fmt_mad(total) + " MAD</strong></td><td colspan=\"2\"></td></tr></tfoot></table>"
     )
+
+
+def search_html(user, q, groups):
+    total = sum(len(rows) for _t, rows in groups if rows)
+    parts = [
+        '<main class="wrap"><section class="hero" style="padding:36px 0 12px"><span class="eyebrow">Recherche globale</span>'
+        "<h1>Résultats pour « " + esc(q) + " »</h1>"
+        '<p class="sub">' + str(total) + " résultat(s) — cliquez sur une ligne pour ouvrir sa source.</p>"
+        '<form action="/recherche" method="get" style="margin-top:8px"><input type="search" name="q" value="' + esc(q) + '" placeholder="n° de facture, société, tâche, document…" style="width:min(460px,100%);padding:10px 16px;border-radius:999px;border:1px solid var(--border);background:var(--surface)" autofocus></form></section>'
+    ]
+    for title, rows in groups:
+        if not rows:
+            continue
+        items = "".join('<a class="reco" href="' + href + '"><strong>' + t + "</strong>" + ('<br><span class="muted">' + sub + "</span>" if sub else "") + "</a>" for href, t, sub in rows)
+        parts.append('<article class="panel"><div class="panel-head"><h2>' + esc(title) + ' <span class="muted">(' + str(len(rows)) + ")</span></h2></div>" + items + "</article>")
+    if not total:
+        parts.append('<article class="panel"><p class="muted">Aucun résultat pour « ' + esc(q) + ' ». Essayez un n° de facture, un nom de société, un titre de tâche ou de document…</p></article>')
+    parts.append("</main>")
+    return page("Recherche : " + q, "".join(parts), user)
